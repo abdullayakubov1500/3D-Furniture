@@ -86,6 +86,25 @@ button.danger { background: var(--error); }
 .lang button:hover { background: var(--accent); color: #fff; }
 
 .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.rotate-row { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+.rotate-row button { padding: 5px 10px; }
+.row2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 8px; }
+#window-form p { margin: 0; }
+
+/* группа кнопок поворота в 3D */
+.v3-group {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px 0 10px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, .9);
+  color: var(--accent-dark);
+  font-size: 14px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .15);
+}
+.v3-bar .v3-group button { box-shadow: none; padding: 5px 9px; }
 
 .muted { color: var(--muted); font-size: 13px; }
 

@@ -5,7 +5,7 @@
 // сторона смотрит вниз плана (+Y), при 90 — влево, 180 — вверх, 270 — вправо.
 
 export const isSideways = (rot) => rot % 180 === 90;
-export const nextRot = (rot) => ((rot || 0) + 90) % 360;
+export const nextRot = (rot, by = 90) => ((rot || 0) + by) % 360;
 
 export function footprint(item) {
   return isSideways(item.rot) ? { w: item.l, l: item.w } : { w: item.w, l: item.l };
@@ -51,14 +51,14 @@ function uniqueSorted(values) {
   return [...new Set(values)].sort((a, b) => a - b);
 }
 
-// Поворот на 90° по часовой стрелке вокруг центра, с привязкой к 1 см.
+// Поворот на by = 90, 180 или 270° по часовой стрелке вокруг центра, с привязкой к 1 см.
 // Если room задана, предмет у стены прижимается обратно внутрь комнаты
 // (диван в углу после поворота остаётся в углу, а не вылезает за стену).
-export function rotated(item, room) {
+export function rotated(item, room, by = 90) {
   const f = footprint(item);
   const cx = item.x + f.w / 2;
   const cy = item.y + f.l / 2;
-  const rot = nextRot(item.rot);
+  const rot = nextRot(item.rot, by);
   const nf = footprint({ ...item, rot });
   let x = Math.round(cx - nf.w / 2);
   let y = Math.round(cy - nf.l / 2);
@@ -167,4 +167,54 @@ export function shortage(item, room, items) {
     }
   }
   return { ...best, byHeight };
+}
+
+// ---------- окно ----------
+// Окно: { side: 'top'|'bottom'|'left'|'right', offset, width, height, sill }.
+// side — стена на плане; offset — от левого (для верхней/нижней) или
+// верхнего (для левой/правой) угла стены до края окна; sill — высота подоконника.
+
+export const WINDOW_SIDES = ['top', 'right', 'bottom', 'left'];
+
+export function wallLength(side, room) {
+  return side === 'top' || side === 'bottom' ? room.width : room.length;
+}
+
+// Подгоняет окно под комнату: не шире стены, не выше потолка, целые см.
+export function fitWindow(win, room) {
+  const side = WINDOW_SIDES.includes(win.side) ? win.side : 'bottom';
+  const len = wallLength(side, room);
+  const width = Math.max(30, Math.min(Math.round(win.width), len - 10));
+  const sill = Math.max(0, Math.min(Math.round(win.sill), room.height - 40));
+  const height = Math.max(30, Math.min(Math.round(win.height), room.height - 5 - sill));
+  const offset = Math.max(0, Math.min(Math.round(win.offset), len - width));
+  return { side, offset, width, height, sill };
+}
+
+// Окно в мировых координатах 3D (X — ширина, Z — длина, Y — вверх):
+// центр проёма на внутренней плоскости стены, нормаль внутрь комнаты,
+// ось u вдоль стены, полуширина и полувысота.
+export function windowFrame(win, room) {
+  const cy = win.sill + win.height / 2;
+  const along = win.offset + win.width / 2;
+  const half = [win.width / 2, win.height / 2];
+  switch (win.side) {
+    case 'top': return { center: [along, cy, 0], normal: [0, 0, 1], u: [1, 0, 0], half };
+    case 'left': return { center: [0, cy, along], normal: [1, 0, 0], u: [0, 0, 1], half };
+    case 'right': return { center: [room.width, cy, along], normal: [-1, 0, 0], u: [0, 0, 1], half };
+    default: return { center: [along, cy, room.length], normal: [0, 0, -1], u: [1, 0, 0], half };
+  }
+}
+
+// Куда поставить окно, если тянуть его мышью к точке p (см на плане):
+// ближайшая стена и центр окна под курсором.
+export function windowAt(p, win, room) {
+  const d = {
+    top: Math.abs(p.y), bottom: Math.abs(p.y - room.length), left: Math.abs(p.x), right: Math.abs(p.x - room.width),
+  };
+  let side = win.side;
+  for (const s of WINDOW_SIDES) if (d[s] < d[side] - 0.01) side = s;
+  if (win.width > wallLength(side, room) - 10) side = win.side; // на короткую стену не помещается
+  const along = side === 'top' || side === 'bottom' ? p.x : p.y;
+  return fitWindow({ ...win, side, offset: along - win.width / 2 }, room);
 }

@@ -1,6 +1,8 @@
 // Состояние приложения, формы, кнопки и сообщения.
 import { t, getLang, setLang, applyStatic } from './i18n.js';
-import { checkItem, findPlace, shortage, rotated, footprint } from './geometry.js';
+import {
+  checkItem, findPlace, shortage, rotated, footprint, fitWindow, windowAt,
+} from './geometry.js';
 import { createPlanner } from './planner.js';
 import { createScene3D } from './scene3d.js';
 
@@ -14,6 +16,8 @@ const state = {
   lastValid: null,   // последняя допустимая позиция при перетаскивании
   message: null,     // { type, render() } — пересобирается при смене языка
   viewerHeight: loadViewerHeight(), // рост посетителя для 3D-прогулки, см
+  // окно: стена на плане, отступ от угла, ширина, высота, высота подоконника (см)
+  window: { side: 'bottom', offset: 140, width: 120, height: 140, sill: 85 },
 };
 
 let scene3d; // 3D-вид создаётся при первом открытии (null — WebGL недоступен)
@@ -141,6 +145,7 @@ const planner = createPlanner($('#plan'), {
     items: state.items,
     selectedId: state.selectedId,
     badIds: badIds(),
+    window: state.window,
     cm: t('cm'),
     labelOf: (it) => {
       const f = footprint(it);
@@ -149,6 +154,12 @@ const planner = createPlanner($('#plan'), {
   }),
   onSelect: (id) => {
     state.selectedId = id;
+    render();
+  },
+  onWindowDrag: (p) => {
+    state.window = windowAt(p, state.window, state.room);
+    renderWindowForm();
+    say('info', () => windowText());
     render();
   },
   onDragStart: (id) => {
@@ -186,7 +197,7 @@ const planner = createPlanner($('#plan'), {
 function renderSelected() {
   const it = selected();
   const info = $('#selected-info');
-  for (const id of ['#btn-rotate', '#btn-find', '#btn-delete']) $(id).disabled = !it;
+  for (const el of document.querySelectorAll('#selected-card button')) el.disabled = !it;
   if (!it) {
     info.textContent = t('noSelection');
     return;
@@ -262,6 +273,8 @@ function applyRoom(evt) {
   const height = readInt(field('height'), 'height');
   if (height === null) return;
   state.room = { width, length, height };
+  state.window = fitWindow(state.window, state.room);
+  renderWindowForm();
   const bad = state.items.filter((it) => checkItem(it, state.room, state.items).length);
   if (bad.length) {
     say('error', () => t('roomHasErrors', { list: bad.map(nameOf).join(', ') }));
@@ -308,35 +321,30 @@ function addItem(evt) {
   render();
 }
 
-// Поворот на 90° по часовой стрелке; общий для плана и 3D-вида. Возвращает true при успехе.
-function rotateItem(it) {
-  const next = rotated(it, state.room);
+// Поворот на by = 90, 180 или 270° по часовой стрелке; общий для плана и 3D-вида.
+// Возвращает true при успехе.
+function rotateItem(it, by = 90) {
+  const next = rotated(it, state.room, by);
   const problems = onFloor(checkItem(next, state.room, state.items));
   if (problems.length) {
-    // на 90° не помещается — разворачиваем на 180° на том же месте (габарит тот же)
-    const flipped = { ...it, rot: (it.rot + 180) % 360 };
-    if (!onFloor(checkItem(it, state.room, state.items)).length && it.w !== it.l) {
-      it.rot = flipped.rot;
-      const reasons = describe(problems);
-      say('info', () => t('rotated180', { name: nameOf(it), reasons, rot: it.rot }));
-      render();
-      return true;
-    }
-    say('error', () => t('rotateBlocked', { name: nameOf(it), reasons: describe(problems) }));
+    // подсказка: развернуть на 180° можно всегда, если предмет сейчас стоит правильно
+    const canFlip = by !== 180 && !onFloor(checkItem(rotated(it, state.room, 180), state.room, state.items)).length;
+    say('error', () => t('rotateBlocked', { name: nameOf(it), by, reasons: describe(problems) })
+      + (canFlip ? ` ${t('tryFlip')}` : ''));
     flash(it.id);
     return false;
   }
   Object.assign(it, { x: next.x, y: next.y, rot: next.rot });
   const all = checkItem(it, state.room, state.items);
   if (all.length) say('error', () => t('problems', { name: nameOf(it), reasons: describe(all) }));
-  else say('info', () => `${nameOf(it)}: ${t('rotatedTo', { rot: it.rot })}. ${t('position', { x: it.x, y: it.y })}`);
+  else say('info', () => `${nameOf(it)}: ${t('rotatedBy', { by, rot: it.rot })}. ${t('position', { x: it.x, y: it.y })}`);
   render();
   return true;
 }
 
-function rotateSelected() {
+function rotateSelected(by = 90) {
   const it = selected();
-  if (it) rotateItem(it);
+  if (it) rotateItem(it, by);
 }
 
 function findForSelected() {
@@ -389,6 +397,45 @@ function moveSelected(dx, dy) {
   render();
 }
 
+// ---------- окно ----------
+
+const windowForm = $('#window-form');
+const WINDOW_FIELDS = ['offset', 'width', 'height', 'sill'];
+
+function windowText() {
+  const w = state.window;
+  return t('windowAt', { wall: t(`wallName_${w.side}`), offset: w.offset, width: w.width, height: w.height, sill: w.sill });
+}
+
+function renderWindowForm() {
+  const el = windowForm.elements;
+  el.namedItem('side').value = state.window.side;
+  for (const k of WINDOW_FIELDS) {
+    const input = el.namedItem(k);
+    if (document.activeElement !== input) input.value = state.window[k];
+  }
+}
+
+// Поля окна применяются сразу; значения подгоняются под комнату
+function onWindowInput(evt) {
+  const el = windowForm.elements;
+  const next = { side: el.namedItem('side').value };
+  for (const k of WINDOW_FIELDS) {
+    const input = el.namedItem(k);
+    const v = Number(input.value);
+    if (input.value.trim() === '' || !Number.isInteger(v) || v < 0) {
+      input.classList.add('invalid');
+      return;
+    }
+    input.classList.remove('invalid');
+    next[k] = v;
+  }
+  state.window = fitWindow(next, state.room);
+  if (evt.type === 'change') renderWindowForm();
+  say('info', () => windowText());
+  render();
+}
+
 function open3d() {
   if (scene3d === undefined) {
     try {
@@ -400,7 +447,12 @@ function open3d() {
         crosshair: $('#v3-cross'),
         heightInput: $('#v3-height'),
         buttons: {
-          overview: $('#v3-overview'), walk: $('#v3-walk'), rotate: $('#v3-rotate'), close: $('#v3-close'),
+          overview: $('#v3-overview'),
+          walk: $('#v3-walk'),
+          rotate: [...document.querySelectorAll('#view3d [data-rot]')],
+          day: $('#v3-day'),
+          lamp: $('#v3-lamp'),
+          close: $('#v3-close'),
         },
         t,
         getData: () => ({
@@ -409,16 +461,17 @@ function open3d() {
           badIds: badIds(),
           selectedId: state.selectedId,
           viewerHeight: state.viewerHeight,
+          window: state.window,
         }),
         onSelect: (id) => {
           state.selectedId = id;
           render();
         },
-        onRotate: (id) => {
+        onRotate: (id, by) => {
           const it = byId(id);
           if (!it) return;
           state.selectedId = id;
-          rotateItem(it);
+          rotateItem(it, by);
         },
         notify: toast,
         onClose: () => {
@@ -447,8 +500,10 @@ function onKey(evt) {
   if (moves[evt.key] && selected()) {
     evt.preventDefault();
     moveSelected(...moves[evt.key]);
-  } else if (evt.key === 'r' || evt.key === 'R' || evt.key === 'к' || evt.key === 'К') {
-    rotateSelected();
+  } else if (evt.code === 'KeyR') {
+    rotateSelected(evt.shiftKey ? 270 : 90);
+  } else if (evt.code === 'KeyF') {
+    rotateSelected(180);
   } else if (evt.key === 'Delete') {
     deleteSelected();
   }
@@ -460,10 +515,17 @@ async function init() {
   roomForm.addEventListener('submit', applyRoom);
   addForm.addEventListener('submit', addItem);
   catalogSelect.addEventListener('change', fillAddForm);
-  $('#btn-rotate').addEventListener('click', rotateSelected);
+  document.querySelectorAll('#selected-card [data-rot]').forEach((b) => {
+    b.addEventListener('click', () => rotateSelected(Number(b.dataset.rot)));
+  });
   $('#btn-find').addEventListener('click', findForSelected);
   $('#btn-delete').addEventListener('click', deleteSelected);
   $('#btn-3d').addEventListener('click', open3d);
+  windowForm.addEventListener('input', onWindowInput);
+  windowForm.addEventListener('change', onWindowInput);
+  windowForm.addEventListener('submit', (e) => e.preventDefault());
+  state.window = fitWindow(state.window, state.room);
+  renderWindowForm();
   $('#viewer-height').value = state.viewerHeight;
   for (const el of [$('#viewer-height'), $('#v3-height')]) {
     el.addEventListener('input', () => setViewerHeight(el));

@@ -181,21 +181,189 @@ export function furnitureBoxes(item, { bad = false, selected = false } = {}) {
   });
 }
 
-// Пол, стены (по отдельности, чтобы в обзоре прятать ближние) и потолок.
-export function roomBoxes(room) {
+export const WALL_T = 12; // толщина стены, см
+
+// Стена с проёмом. a — координата вдоль стены, d — поперёк (толщина), y — вверх.
+// toWorld переводит локальную коробку в мировую. inner — d внутренней грани,
+// inward — в какую сторону по d находится комната (+1 или −1).
+function wallWithHole({ a0, a1, d0, d1, H, hole, toWorld, inner, inward }) {
+  const wall = [0.92, 0.89, 0.83];
+  const frame = [0.97, 0.97, 0.95];
+  const boxes = [];
+  const add = (b, color) => {
+    if (b.a1 - b.a0 > 0.01 && b.y1 - b.y0 > 0.01 && b.d1 - b.d0 > 0.01) boxes.push({ ...toWorld(b), color });
+  };
+  if (!hole) {
+    add({ a0, a1, y0: 0, y1: H, d0, d1 }, wall);
+    return boxes;
+  }
+  const { o, w, s, h } = hole;
+  add({ a0, a1: o, y0: 0, y1: H, d0, d1 }, wall);
+  add({ a0: o + w, a1, y0: 0, y1: H, d0, d1 }, wall);
+  add({ a0: o, a1: o + w, y0: 0, y1: s, d0, d1 }, wall);
+  add({ a0: o, a1: o + w, y0: s + h, y1: H, d0, d1 }, wall);
+  // рама посередине толщины стены: контур, вертикальный импост и перекладина
+  const mid = (d0 + d1) / 2;
+  const fd0 = mid - 3;
+  const fd1 = mid + 3;
+  const f = 5;
+  add({ a0: o, a1: o + f, y0: s, y1: s + h, d0: fd0, d1: fd1 }, frame);
+  add({ a0: o + w - f, a1: o + w, y0: s, y1: s + h, d0: fd0, d1: fd1 }, frame);
+  add({ a0: o, a1: o + w, y0: s, y1: s + f, d0: fd0, d1: fd1 }, frame);
+  add({ a0: o, a1: o + w, y0: s + h - f, y1: s + h, d0: fd0, d1: fd1 }, frame);
+  add({ a0: o + w / 2 - 2, a1: o + w / 2 + 2, y0: s, y1: s + h, d0: fd0, d1: fd1 }, frame);
+  add({ a0: o, a1: o + w, y0: s + h * 0.62 - 2, y1: s + h * 0.62 + 2, d0: fd0, d1: fd1 }, frame);
+  // подоконник выступает в комнату на 4 см
+  const sd0 = inward > 0 ? mid : inner - 4;
+  const sd1 = inward > 0 ? inner + 4 : mid;
+  add({ a0: o - 5, a1: o + w + 5, y0: s - 3, y1: s, d0: sd0, d1: sd1 }, frame);
+  return boxes;
+}
+
+// Пол, стены с окном (каждая отдельно, чтобы в обзоре прятать ближние) и потолок.
+export function roomBoxes(room, win = null) {
   const W = room.width;
   const L = room.length;
   const H = room.height;
-  const t = 12; // толщина стены
-  const wall = [0.92, 0.89, 0.83];
+  const t = WALL_T;
+  const hole = (side) => (win && win.side === side ? { o: win.offset, w: win.width, s: win.sill, h: win.height } : null);
+  const xz = (b) => ({ x0: b.a0, x1: b.a1, y0: b.y0, y1: b.y1, z0: b.d0, z1: b.d1 }); // верхняя/нижняя
+  const zx = (b) => ({ x0: b.d0, x1: b.d1, y0: b.y0, y1: b.y1, z0: b.a0, z1: b.a1 }); // левая/правая
   return {
-    floor: [{ x0: -t, y0: -4, z0: -t, x1: W + t, y1: 0, z1: L + t, color: [0.76, 0.6, 0.44] }],
+    floor: [{ x0: -t, y0: -6, z0: -t, x1: W + t, y1: 0, z1: L + t, color: [0.76, 0.6, 0.44] }],
     walls: {
-      left: [{ x0: -t, y0: 0, z0: -t, x1: 0, y1: H, z1: L + t, color: wall }],
-      right: [{ x0: W, y0: 0, z0: -t, x1: W + t, y1: H, z1: L + t, color: wall }],
-      top: [{ x0: 0, y0: 0, z0: -t, x1: W, y1: H, z1: 0, color: wall }],
-      bottom: [{ x0: 0, y0: 0, z0: L, x1: W, y1: H, z1: L + t, color: wall }],
+      top: wallWithHole({ a0: 0, a1: W, d0: -t, d1: 0, H, hole: hole('top'), toWorld: xz, inner: 0, inward: 1 }),
+      bottom: wallWithHole({ a0: 0, a1: W, d0: L, d1: L + t, H, hole: hole('bottom'), toWorld: xz, inner: L, inward: -1 }),
+      left: wallWithHole({ a0: -t, a1: L + t, d0: -t, d1: 0, H, hole: hole('left'), toWorld: zx, inner: 0, inward: 1 }),
+      right: wallWithHole({ a0: -t, a1: L + t, d0: W, d1: W + t, H, hole: hole('right'), toWorld: zx, inner: W, inward: -1 }),
     },
     ceiling: [{ x0: -t, y0: H, z0: -t, x1: W + t, y1: H + 4, z1: L + t, color: [0.97, 0.97, 0.96] }],
   };
+}
+
+// Люстра в центре потолка. emit: 1 — светящаяся лампа.
+export function lampBoxes(room) {
+  const cx = room.width / 2;
+  const cz = room.length / 2;
+  const H = room.height;
+  const box = (hw, y0, y1, color, emit = 0) => ({ x0: cx - hw, x1: cx + hw, z0: cz - hw, z1: cz + hw, y0, y1, color, emit });
+  return [
+    box(1, H - 35, H, C.metal),
+    box(23, H - 52, H - 35, [0.95, 0.9, 0.78]),
+    box(9, H - 58, H - 52, [1.0, 0.92, 0.72], 1),
+  ];
+}
+
+// Детерминированный генератор случайных чисел — ландшафт одинаковый при каждой сборке.
+function random(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let x = a;
+    x = Math.imul(x ^ (x >>> 15), x | 1);
+    x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export const GROUND_Y = -6;
+export const YARD = 900; // забор на таком расстоянии от стен, см
+
+// Простой ландшафт вокруг дома: трава, дорожка, забор, деревья, кусты, холмы и горы вдали.
+export function landscapeBoxes(room) {
+  const rnd = random(20261202);
+  const W = room.width;
+  const L = room.length;
+  const cx = W / 2;
+  const cz = L / 2;
+  const out = [];
+  const box = (x0, y0, z0, x1, y1, z1, color) => out.push({ x0, y0, z0, x1, y1, z1, color });
+  const shade = (c, k) => c.map((v) => Math.min(1, v * k));
+  const R = 9500;
+
+  box(cx - R, -80, cz - R, cx + R, GROUND_Y, cz + R, [0.42, 0.62, 0.3]);
+
+  // точка вне дома (с запасом pad вокруг стен)
+  const nearHouse = (x, z, pad) => x > -pad && x < W + pad && z > -pad && z < L + pad;
+  const ring = (rMin, rMax, pad) => {
+    for (;;) {
+      const ang = rnd() * Math.PI * 2;
+      const r = rMin + rnd() * (rMax - rMin);
+      const x = cx + Math.cos(ang) * r;
+      const z = cz + Math.sin(ang) * r;
+      if (!nearHouse(x, z, pad)) return [x, z];
+    }
+  };
+
+  // дорожка от дома к калитке и забор вокруг участка
+  box(cx - 50, GROUND_Y, L + WALL_T, cx + 50, GROUND_Y + 1, L + YARD, [0.72, 0.68, 0.6]);
+  const fx0 = -YARD;
+  const fx1 = W + YARD;
+  const fz0 = -YARD;
+  const fz1 = L + YARD;
+  const fence = [0.55, 0.4, 0.26];
+  for (let x = fx0; x <= fx1; x += 200) {
+    box(x - 5, GROUND_Y, fz0 - 5, x + 5, 100, fz0 + 5, fence);
+    if (Math.abs(x - cx) > 120) box(x - 5, GROUND_Y, fz1 - 5, x + 5, 100, fz1 + 5, fence);
+  }
+  for (let z = fz0 + 200; z < fz1; z += 200) {
+    box(fx0 - 5, GROUND_Y, z - 5, fx0 + 5, 100, z + 5, fence);
+    box(fx1 - 5, GROUND_Y, z - 5, fx1 + 5, 100, z + 5, fence);
+  }
+  for (const y of [40, 80]) {
+    box(fx0, y, fz0 - 2, fx1, y + 8, fz0 + 2, fence);
+    box(fx0 - 2, y, fz0, fx0 + 2, y + 8, fz1, fence);
+    box(fx1 - 2, y, fz0, fx1 + 2, y + 8, fz1, fence);
+    box(fx0, y, fz1 - 2, cx - 120, y + 8, fz1 + 2, fence); // калитка напротив дорожки
+    box(cx + 120, y, fz1 - 2, fx1, y + 8, fz1 + 2, fence);
+  }
+
+  // деревья: ели (ярусы) и лиственные (крона из двух кубов)
+  for (let i = 0; i < 70; i++) {
+    const [x, z] = ring(500, 5200, 300);
+    const k = 0.8 + rnd() * 0.5;
+    if (rnd() < 0.5) {
+      const green = shade([0.18, 0.4, 0.22], 0.85 + rnd() * 0.3);
+      box(x - 12 * k, GROUND_Y, z - 12 * k, x + 12 * k, 90 * k, z + 12 * k, [0.4, 0.27, 0.16]);
+      [240, 180, 120, 60].forEach((wd, j) => {
+        const hw = (wd * k) / 2;
+        const y0 = (70 + j * 85) * k;
+        box(x - hw, y0, z - hw, x + hw, y0 + 110 * k, z + hw, shade(green, 1 + j * 0.06));
+      });
+    } else {
+      const green = shade([0.33, 0.55, 0.22], 0.85 + rnd() * 0.3);
+      box(x - 14 * k, GROUND_Y, z - 14 * k, x + 14 * k, 180 * k, z + 14 * k, [0.45, 0.31, 0.19]);
+      const c1 = 140 * k;
+      box(x - c1, 150 * k, z - c1, x + c1, 360 * k, z + c1, green);
+      const c2 = 95 * k;
+      box(x - c2 + 20, 330 * k, z - c2 - 10, x + c2 + 20, 460 * k, z + c2 - 10, shade(green, 1.12));
+    }
+  }
+
+  // кусты поближе к дому
+  for (let i = 0; i < 35; i++) {
+    const [x, z] = ring(400, 2200, 150);
+    const s = 35 + rnd() * 45;
+    box(x - s, GROUND_Y, z - s, x + s, GROUND_Y + 40 + rnd() * 60, z + s, shade([0.3, 0.52, 0.24], 0.9 + rnd() * 0.25));
+  }
+
+  // холмы и горы на горизонте — ступенчатые
+  for (let i = 0; i < 22; i++) {
+    const ang = (i / 22) * Math.PI * 2 + rnd() * 0.2;
+    const r = 6500 + rnd() * 2000;
+    const x = cx + Math.cos(ang) * r;
+    const z = cz + Math.sin(ang) * r;
+    const mountain = rnd() < 0.3;
+    const levels = mountain ? 6 : 3;
+    const baseW = (mountain ? 2600 : 2200) + rnd() * 1400;
+    const stepH = mountain ? 380 + rnd() * 200 : 160 + rnd() * 120;
+    for (let j = 0; j < levels; j++) {
+      const hw = (baseW / 2) * (1 - j / (levels + 0.6));
+      const snow = mountain && j >= levels - 2;
+      let color = shade([0.36, 0.56, 0.28], 1 + j * 0.07);
+      if (mountain) color = snow ? [0.93, 0.94, 0.97] : shade([0.48, 0.5, 0.48], 1 + j * 0.05);
+      box(x - hw, GROUND_Y + j * stepH, z - hw * 0.7, x + hw, GROUND_Y + (j + 1) * stepH, z + hw * 0.7, color);
+    }
+  }
+  return out;
 }

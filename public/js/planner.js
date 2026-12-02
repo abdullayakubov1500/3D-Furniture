@@ -26,6 +26,30 @@ export function createPlanner(canvas, hooks) {
     return { x: (evt.clientX - b.left - ox) / scale, y: (evt.clientY - b.top - oy) / scale };
   }
 
+  // Прямоугольник окна на экране (px): поверх стены толщиной 6 px
+  function windowRect(win, room) {
+    const a = win.offset * scale;
+    const len = win.width * scale;
+    const T = 10;
+    switch (win.side) {
+      case 'top': return { x: ox + a, y: oy - T + 2, w: len, h: T };
+      case 'bottom': return { x: ox + a, y: oy + room.length * scale - 2, w: len, h: T };
+      case 'left': return { x: ox - T + 2, y: oy + a, w: T, h: len };
+      default: return { x: ox + room.width * scale - 2, y: oy + a, w: T, h: len };
+    }
+  }
+
+  function hitWindow(evt) {
+    const { window: win, room } = hooks.getView();
+    if (!win) return false;
+    const b = canvas.getBoundingClientRect();
+    const px = evt.clientX - b.left;
+    const py = evt.clientY - b.top;
+    const r = windowRect(win, room);
+    const pad = 6; // запас, чтобы было проще попасть по тонкому окну
+    return px >= r.x - pad && px <= r.x + r.w + pad && py >= r.y - pad && py <= r.y + r.h + pad;
+  }
+
   function hit(p) {
     const { items } = hooks.getView();
     for (let i = items.length - 1; i >= 0; i--) {
@@ -66,6 +90,25 @@ export function createPlanner(canvas, hooks) {
     ctx.strokeStyle = '#37414b';
     ctx.lineWidth = 6;
     ctx.strokeRect(ox - 3, oy - 3, W + 6, L + 6);
+
+    // Окно: светлый проём в стене с рамой
+    if (view.window) {
+      const r = windowRect(view.window, room);
+      ctx.fillStyle = drag?.window ? '#9fd0f5' : '#cfe8fb';
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+      ctx.strokeStyle = '#2f6db3';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(r.x, r.y, r.w, r.h);
+      ctx.beginPath();
+      if (r.w > r.h) {
+        ctx.moveTo(r.x, r.y + r.h / 2);
+        ctx.lineTo(r.x + r.w, r.y + r.h / 2);
+      } else {
+        ctx.moveTo(r.x + r.w / 2, r.y);
+        ctx.lineTo(r.x + r.w / 2, r.y + r.h);
+      }
+      ctx.stroke();
+    }
 
     // Размеры комнаты
     ctx.fillStyle = '#6b7785';
@@ -139,6 +182,13 @@ export function createPlanner(canvas, hooks) {
   canvas.addEventListener('pointerdown', (evt) => {
     if (evt.button !== 0) return;
     const p = toCm(evt);
+    if (hitWindow(evt)) {
+      drag = { window: true, pointerId: evt.pointerId };
+      try { canvas.setPointerCapture(evt.pointerId); } catch { /* без захвата тоже работает */ }
+      canvas.style.cursor = 'grabbing';
+      draw();
+      return;
+    }
     const it = hit(p);
     hooks.onSelect(it ? it.id : null);
     if (!it) return;
@@ -150,20 +200,25 @@ export function createPlanner(canvas, hooks) {
 
   canvas.addEventListener('pointermove', (evt) => {
     const p = toCm(evt);
+    if (drag?.window && evt.pointerId === drag.pointerId) {
+      hooks.onWindowDrag(p);
+      return;
+    }
     if (drag && evt.pointerId === drag.pointerId) {
       // Привязка к 1 см
       hooks.onDragMove(drag.id, Math.round(p.x - drag.dx), Math.round(p.y - drag.dy));
       return;
     }
-    canvas.style.cursor = hit(p) ? 'grab' : 'default';
+    canvas.style.cursor = hitWindow(evt) || hit(p) ? 'grab' : 'default';
   });
 
   function endDrag(evt) {
     if (!drag || evt.pointerId !== drag.pointerId) return;
-    const id = drag.id;
+    const { id, window: wasWindow } = drag;
     drag = null;
     canvas.style.cursor = 'grab';
-    hooks.onDragEnd(id);
+    if (wasWindow) draw();
+    else hooks.onDragEnd(id);
   }
   canvas.addEventListener('pointerup', endDrag);
   canvas.addEventListener('pointercancel', endDrag);

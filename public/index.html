@@ -50,12 +50,39 @@
       <section class="card" id="selected-card">
         <h2 data-i18n="selected">Выбранный предмет</h2>
         <p id="selected-info" class="muted"></p>
+        <div class="rotate-row">
+          <span class="muted" data-i18n="rotateBy">Повернуть на:</span>
+          <button type="button" data-rot="90" title="R">90°</button>
+          <button type="button" data-rot="180" title="F">180°</button>
+          <button type="button" data-rot="270" title="Shift+R">270°</button>
+        </div>
         <div class="buttons">
-          <button type="button" id="btn-rotate" data-i18n="rotate">Повернуть 90°</button>
           <button type="button" id="btn-find" data-i18n="findPlace">Найти место</button>
           <button type="button" id="btn-delete" class="danger" data-i18n="delete">Удалить</button>
         </div>
       </section>
+
+      <form id="window-form" class="card" novalidate>
+        <h2 data-i18n="windowTitle">Окно</h2>
+        <label><span data-i18n="windowWall">Стена</span>
+          <select name="side">
+            <option value="top" data-i18n="wallName_top">верхняя</option>
+            <option value="right" data-i18n="wallName_right">правая</option>
+            <option value="bottom" data-i18n="wallName_bottom">нижняя</option>
+            <option value="left" data-i18n="wallName_left">левая</option>
+          </select></label>
+        <div class="row2">
+          <label><span data-i18n="windowOffset">От угла, см</span>
+            <input name="offset" type="number" min="0" step="1"></label>
+          <label><span data-i18n="windowWidth">Ширина, см</span>
+            <input name="width" type="number" min="30" step="1"></label>
+          <label><span data-i18n="windowHeight">Высота, см</span>
+            <input name="height" type="number" min="30" step="1"></label>
+          <label><span data-i18n="windowSill">Подоконник, см</span>
+            <input name="sill" type="number" min="0" step="1"></label>
+        </div>
+        <p class="muted" data-i18n="windowHint">Окно можно перетащить мышью вдоль стен на плане.</p>
+      </form>
 
       <section class="card">
         <h2 data-i18n="items">Мебель в комнате</h2>
@@ -78,7 +105,14 @@
     <div class="v3-bar">
       <button type="button" id="v3-overview" data-i18n="overview">Обзор</button>
       <button type="button" id="v3-walk" data-i18n="enterRoom">Войти в комнату</button>
-      <button type="button" id="v3-rotate" data-i18n="rotate3d">Повернуть 90° (R)</button>
+      <span class="v3-group">
+        <span data-i18n="rotateBy">Повернуть на:</span>
+        <button type="button" data-rot="90" title="R">90°</button>
+        <button type="button" data-rot="180" title="F">180°</button>
+        <button type="button" data-rot="270" title="Shift+R">270°</button>
+      </span>
+      <button type="button" id="v3-day"></button>
+      <button type="button" id="v3-lamp"></button>
       <label class="v3-height"><span data-i18n="viewerHeight">Ваш рост, см</span>
         <input id="v3-height" type="number" min="100" max="230" step="1"></label>
       <button type="button" id="v3-close" class="v3-close" data-i18n="close3d">Закрыть</button>

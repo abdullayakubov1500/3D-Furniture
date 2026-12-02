@@ -1,6 +1,6 @@
 // 3D-вид комнаты на чистом WebGL: обзор снаружи и прогулка по комнате от первого лица.
-import { furnitureBoxes, roomBoxes } from './furniture3d.js';
-import { rectOf, findPlace } from './geometry.js';
+import { furnitureBoxes, roomBoxes, lampBoxes, landscapeBoxes } from './furniture3d.js';
+import { rectOf, findPlace, windowFrame } from './geometry.js';
 
 // ---------- матрицы 4×4 (по столбцам, как в WebGL) ----------
 
@@ -44,21 +44,29 @@ function multiply(a, b) {
 
 // ---------- шейдеры ----------
 
+// На вершину: позиция, нормаль, цвет и «свечение»
+// (0 — обычная поверхность, 1 — лампа люстры, 2 — солнце, 3 — луна).
 const VERT = `
 attribute vec3 aPos;
 attribute vec3 aNormal;
 attribute vec3 aColor;
+attribute float aEmit;
 uniform mat4 uViewProj;
 varying vec3 vNormal;
 varying vec3 vColor;
 varying vec3 vWorld;
+varying float vEmit;
 void main() {
   vNormal = aNormal;
   vColor = aColor;
   vWorld = aPos;
+  vEmit = aEmit;
   gl_Position = uViewProj * vec4(aPos, 1.0);
 }`;
 
+// Освещение без теней, но с «окном»: внутри комнаты свет идёт от окна
+// (рассеянный свет неба и прямой солнечный/лунный луч, прошедший сквозь проём)
+// и от люстры; снаружи — небо и солнце/луна. uDay: 0 — ночь, 1 — день.
 const FRAG = `
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
@@ -68,20 +76,88 @@ precision mediump float;
 varying vec3 vNormal;
 varying vec3 vColor;
 varying vec3 vWorld;
-uniform vec3 uRoom;
+varying float vEmit;
+uniform vec3 uRoom;     // ширина, высота, длина
+uniform vec3 uEye;
+uniform vec3 uSky;
+uniform vec3 uSunDir;   // направление на солнце (ночью — на луну)
+uniform float uDay;
+uniform float uLamp;    // яркость люстры 0..1
+uniform vec3 uLampPos;
+uniform float uHasWin;
+uniform vec3 uWinC;     // центр проёма на внутренней плоскости стены
+uniform vec3 uWinN;     // нормаль окна внутрь комнаты
+uniform vec3 uWinU;     // ось вдоль стены
+uniform vec2 uWinHalf;  // полуширина, полувысота
+
 void main() {
+  if (vEmit > 2.5) {               // луна видна только ночью
+    if (uDay > 0.5) discard;
+    gl_FragColor = vec4(0.92, 0.94, 1.0, 1.0);
+    return;
+  }
+  if (vEmit > 1.5) {               // солнце — только днём
+    if (uDay <= 0.5) discard;
+    gl_FragColor = vec4(1.0, 0.97, 0.85, 1.0);
+    return;
+  }
+  if (vEmit > 0.5) {               // лампа люстры
+    gl_FragColor = vec4(vColor * mix(0.55, 1.3, uLamp), 1.0);
+    return;
+  }
+
   vec3 n = normalize(vNormal);
-  vec3 l1 = normalize(vec3(0.45, 1.0, 0.3));
-  vec3 l2 = normalize(vec3(-0.5, 0.4, -0.7));
-  float light = 0.56 + 0.12 * n.y + 0.3 * max(dot(n, l1), 0.0) + 0.15 * max(dot(n, l2), 0.0);
-  vec3 c = vColor * max(light, 0.66);
-  // сетка на полу: тонкие линии каждые 50 см
+  vec3 base = vColor;
+  // сетка на полу комнаты: тонкие линии каждые 50 см
   if (n.y > 0.9 && abs(vWorld.y) < 0.5 && vWorld.x > 0.0 && vWorld.z > 0.0 && vWorld.x < uRoom.x && vWorld.z < uRoom.z) {
     vec2 g = abs(fract(vWorld.xz / 50.0 + 0.5) - 0.5) * 50.0;
-    float line = 1.0 - smoothstep(0.4, 1.2, min(g.x, g.y));
-    c = mix(c, c * 0.82, line);
+    base = mix(base, base * 0.85, 1.0 - smoothstep(0.4, 1.2, min(g.x, g.y)));
   }
-  gl_FragColor = vec4(c, 1.0);
+
+  vec3 sunCol = mix(vec3(0.42, 0.5, 0.75) * 0.5, vec3(1.0, 0.95, 0.86), uDay);
+  // внутренняя ли это поверхность: сдвигаемся по нормали и смотрим, попали ли в комнату
+  vec3 p = vWorld + n;
+  bool inside = p.x > 0.0 && p.x < uRoom.x && p.z > 0.0 && p.z < uRoom.z && p.y > 0.0 && p.y < uRoom.y;
+  vec3 light;
+  if (inside) {
+    light = mix(vec3(0.06, 0.07, 0.11), vec3(0.52, 0.52, 0.53), uDay) * (0.85 + 0.15 * n.y);
+    if (uHasWin > 0.5) {
+      // рассеянный свет из окна: тем сильнее, чем ближе к окну и чем прямее смотрит поверхность
+      vec3 toW = uWinC - vWorld;
+      float d = max(length(toW), 1.0);
+      vec3 lw = toW / d;
+      float area = 4.0 * uWinHalf.x * uWinHalf.y;
+      float k = max(dot(-lw, uWinN), 0.0) * max(dot(n, lw), 0.0) * area / (area * 0.6 + d * d);
+      light += mix(vec3(0.3, 0.36, 0.6) * 0.3, vec3(0.95, 0.97, 1.0) * 1.5, uDay) * k;
+      // отражённый от пола и стен свет: чем больше окно относительно комнаты, тем светлее везде
+      float bounce = clamp(area / (uRoom.x * uRoom.z) * 1.5, 0.0, 0.22);
+      light += vec3(bounce) * uDay;
+      // прямой луч солнца (луны) сквозь проём — светлое пятно на полу и мебели
+      float sd = dot(uSunDir, uWinN);
+      if (sd < -0.01 && uSunDir.y > 0.0) {
+        float tt = dot(uWinC - vWorld, uWinN) / sd;
+        if (tt > 0.0) {
+          vec3 q = vWorld + uSunDir * tt - uWinC;
+          vec2 edge = uWinHalf - abs(vec2(dot(q, uWinU), q.y));
+          float inWin = smoothstep(0.0, 4.0, min(edge.x, edge.y));
+          light += sunCol * inWin * max(dot(n, uSunDir), 0.0) * mix(0.35, 0.85, uDay);
+        }
+      }
+    }
+    // люстра: тёплый точечный свет с затуханием
+    vec3 toL = uLampPos - vWorld;
+    float dl = max(length(toL), 1.0);
+    float lampK = (max(dot(n, toL / dl), 0.0) * 0.85 + 0.15) / (1.0 + (dl / 260.0) * (dl / 260.0));
+    light += vec3(1.0, 0.86, 0.66) * uLamp * lampK * 1.5;
+  } else {
+    // улица: свет неба и солнца (ночью — луны)
+    light = mix(vec3(0.09, 0.11, 0.18), vec3(0.5, 0.52, 0.56), uDay) * (0.8 + 0.2 * n.y)
+          + sunCol * max(dot(n, uSunDir), 0.0) * mix(0.45, 0.62, uDay);
+  }
+  vec3 c = base * min(light, vec3(1.5));
+  // дымка вдали
+  float fog = clamp((length(vWorld - uEye) - 1500.0) / 11000.0, 0.0, 0.85);
+  gl_FragColor = vec4(mix(c, uSky, fog), 1.0);
 }`;
 
 function compile(gl, type, src) {
@@ -92,12 +168,15 @@ function compile(gl, type, src) {
   return sh;
 }
 
-// 6 граней × 2 треугольника; на вершину: позиция, нормаль, цвет
+const FLOATS = 10; // на вершину: позиция 3, нормаль 3, цвет 3, свечение 1
+
+// 6 граней × 2 треугольника
 function pushBox(out, b) {
   const { x0, y0, z0, x1, y1, z1 } = b;
   const [r, g, bl] = b.color;
+  const e = b.emit || 0;
   const quad = (p0, p1, p2, p3, n) => {
-    for (const p of [p0, p1, p2, p0, p2, p3]) out.push(p[0], p[1], p[2], n[0], n[1], n[2], r, g, bl);
+    for (const p of [p0, p1, p2, p0, p2, p3]) out.push(p[0], p[1], p[2], n[0], n[1], n[2], r, g, bl, e);
   };
   quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, 1]);
   quad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [0, 0, -1]);
@@ -106,6 +185,14 @@ function pushBox(out, b) {
   quad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], [0, 1, 0]);
   quad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [0, -1, 0]);
 }
+
+// Направления на солнце и луну. Солнце светит со стороны нижней (на плане) стены,
+// где по умолчанию стоит окно, — днём на полу видно солнечное пятно.
+export const SUN_DIR = norm([0.35, 0.55, 0.75]);
+export const MOON_DIR = norm([-0.45, 0.5, 0.65]);
+const SKY_DAY = [0.62, 0.78, 0.95];
+const SKY_NIGHT = [0.03, 0.05, 0.12];
+const mix3 = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
 
 // ---------- сцена ----------
 
@@ -162,9 +249,12 @@ export function createScene3D({
     pos: gl.getAttribLocation(prog, 'aPos'),
     normal: gl.getAttribLocation(prog, 'aNormal'),
     color: gl.getAttribLocation(prog, 'aColor'),
-    viewProj: gl.getUniformLocation(prog, 'uViewProj'),
-    room: gl.getUniformLocation(prog, 'uRoom'),
+    emit: gl.getAttribLocation(prog, 'aEmit'),
   };
+  for (const u of ['uViewProj', 'uRoom', 'uEye', 'uSky', 'uSunDir', 'uDay', 'uLamp', 'uLampPos',
+    'uHasWin', 'uWinC', 'uWinN', 'uWinU', 'uWinHalf']) {
+    loc[u] = gl.getUniformLocation(prog, u);
+  }
   const buffer = gl.createBuffer();
 
   let data = null;      // { room, items, badIds, selectedId, viewerHeight }
@@ -179,6 +269,8 @@ export function createScene3D({
   const orbit = { yaw: 0.65, pitch: 0.8, dist: 800 };
   const walker = { x: 0, z: 0, eye: 160, yaw: 0, pitch: 0, ghost: false };
   let dragLook = null;  // перетаскивание мышью (обзор или запасной вариант без захвата курсора)
+  // день/ночь и люстра плавно идут к целевым значениям
+  const light = { day: 1, dayTarget: 1, lamp: 0, lampTarget: 0 };
 
   function load() {
     data = getData();
@@ -186,23 +278,31 @@ export function createScene3D({
     obstacles = data.items.map(rectOf);
     const out = [];
     const add = (name, boxes) => {
-      const first = out.length / 9;
+      const first = out.length / FLOATS;
       boxes.forEach((b) => pushBox(out, b));
-      ranges[name] = { first, count: out.length / 9 - first };
+      ranges[name] = { first, count: out.length / FLOATS - first };
     };
     ranges = {};
-    const rb = roomBoxes(room);
+    const rb = roomBoxes(room, data.window);
     const furniture = data.items.flatMap((it) => furnitureBoxes(it, {
       bad: data.badIds.has(it.id),
       selected: it.id === data.selectedId,
     }));
-    add('static', [...rb.floor, ...furniture]);
+    // солнце и луна — далёкие светящиеся квадраты по своим направлениям
+    const center = [room.width / 2, 0, room.length / 2];
+    const disc = (dir, hw, emit) => {
+      const c = [center[0] + dir[0] * 9000, center[1] + dir[1] * 9000, center[2] + dir[2] * 9000];
+      return { x0: c[0] - hw, x1: c[0] + hw, y0: c[1] - hw, y1: c[1] + hw, z0: c[2] - hw, z1: c[2] + hw, color: [1, 1, 1], emit };
+    };
+    add('static', [
+      ...rb.floor, ...furniture, ...lampBoxes(room), ...landscapeBoxes(room),
+      disc(SUN_DIR, 380, 2), disc(MOON_DIR, 260, 3),
+    ]);
     for (const side of Object.keys(rb.walls)) add(`wall-${side}`, rb.walls[side]);
     add('ceiling', rb.ceiling);
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), gl.STATIC_DRAW);
     walker.eye = eyeLevel(data.viewerHeight, room.height);
-    buttons.rotate.disabled = data.selectedId === null || data.selectedId === undefined;
   }
 
   // ---------- столкновения при ходьбе ----------
@@ -284,20 +384,37 @@ export function createScene3D({
     const r = norm(cross(f, [0, 1, 0]));
     cam = { eye, f, r, u: cross(r, f), tan: Math.tan(fov / 2), aspect };
 
-    gl.clearColor(0.87, 0.9, 0.94, 1);
+    const sky = mix3(SKY_NIGHT, SKY_DAY, light.day);
+    gl.clearColor(sky[0], sky[1], sky[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
     gl.useProgram(prog);
-    gl.uniformMatrix4fv(loc.viewProj, false, new Float32Array(multiply(proj, view)));
-    gl.uniform3f(loc.room, W, H, L);
+    gl.uniformMatrix4fv(loc.uViewProj, false, new Float32Array(multiply(proj, view)));
+    gl.uniform3f(loc.uRoom, W, H, L);
+    gl.uniform3fv(loc.uEye, eye);
+    gl.uniform3fv(loc.uSky, sky);
+    gl.uniform3fv(loc.uSunDir, norm(mix3(MOON_DIR, SUN_DIR, light.day)));
+    gl.uniform1f(loc.uDay, light.day);
+    gl.uniform1f(loc.uLamp, light.lamp);
+    gl.uniform3f(loc.uLampPos, W / 2, H - 60, L / 2);
+    const win = data.window ? windowFrame(data.window, room) : null;
+    gl.uniform1f(loc.uHasWin, win ? 1 : 0);
+    if (win) {
+      gl.uniform3fv(loc.uWinC, win.center);
+      gl.uniform3fv(loc.uWinN, win.normal);
+      gl.uniform3fv(loc.uWinU, win.u);
+      gl.uniform2fv(loc.uWinHalf, win.half);
+    }
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    const stride = 9 * 4;
+    const stride = FLOATS * 4;
     gl.enableVertexAttribArray(loc.pos);
     gl.vertexAttribPointer(loc.pos, 3, gl.FLOAT, false, stride, 0);
     gl.enableVertexAttribArray(loc.normal);
     gl.vertexAttribPointer(loc.normal, 3, gl.FLOAT, false, stride, 12);
     gl.enableVertexAttribArray(loc.color);
     gl.vertexAttribPointer(loc.color, 3, gl.FLOAT, false, stride, 24);
+    gl.enableVertexAttribArray(loc.emit);
+    gl.vertexAttribPointer(loc.emit, 1, gl.FLOAT, false, stride, 36);
 
     const drawRange = (name) => {
       const rg = ranges[name];
@@ -319,6 +436,9 @@ export function createScene3D({
     const dt = Math.min(0.05, (time - (lastTime || time)) / 1000);
     lastTime = time;
     if (mode === 'walk') step(dt);
+    const approach = (v, target, speed) => (v < target ? Math.min(target, v + speed * dt) : Math.max(target, v - speed * dt));
+    light.day = approach(light.day, light.dayTarget, 0.8);
+    light.lamp = approach(light.lamp, light.lampTarget, 3);
     draw();
     requestAnimationFrame(frame);
   }
@@ -350,7 +470,7 @@ export function createScene3D({
     return pick(((evt.clientX - b.left) / b.width) * 2 - 1, 1 - ((evt.clientY - b.top) / b.height) * 2);
   }
 
-  function rotateTarget() {
+  function rotateTarget(by = 90) {
     // в прогулке с захваченной мышью крутим то, на что смотрит прицел
     const aimed = mode === 'walk' && (locked() || lockFailed) ? pick(0, 0) : null;
     const id = aimed ?? data.selectedId;
@@ -358,7 +478,18 @@ export function createScene3D({
       notify('info', t('pickFirst'));
       return;
     }
-    onRotate(id);
+    onRotate(id, by);
+  }
+
+  function setDay(isDay) {
+    light.dayTarget = isDay ? 1 : 0;
+    light.lampTarget = isDay ? 0 : 1; // вечером включаем люстру, утром выключаем
+    updateUi();
+  }
+
+  function toggleLamp() {
+    light.lampTarget = light.lampTarget > 0.5 ? 0 : 1;
+    updateUi();
   }
 
   // ---------- режимы и интерфейс ----------
@@ -386,6 +517,12 @@ export function createScene3D({
     help.textContent = mode === 'walk' ? t('help3dWalk') : t('help3dOverview');
     prompt.hidden = !(mode === 'walk' && !locked() && !lockFailed);
     crosshair.hidden = mode !== 'walk';
+    buttons.day.textContent = light.dayTarget > 0.5 ? t('makeNight') : t('makeDay');
+    buttons.lamp.textContent = light.lampTarget > 0.5 ? t('lampTurnOff') : t('lampTurnOn');
+    buttons.lamp.classList.toggle('active', light.lampTarget > 0.5);
+    // в прогулке поворачиваем то, что под прицелом, поэтому кнопки доступны всегда
+    const none = !data || data.selectedId === null || data.selectedId === undefined;
+    for (const b of buttons.rotate) b.disabled = none && mode !== 'walk';
   }
 
   function tallWarning() {
@@ -406,10 +543,16 @@ export function createScene3D({
       walker.z = Math.min(Math.max(walker.z, PLAYER_R), room.length - PLAYER_R);
       walker.ghost = hitsFurniture(walker.x, walker.z); // места нет — проходим сквозь мебель, пока не выйдем
       walker.eye = eyeLevel(data.viewerHeight, room.height);
-      // смотрим в сторону дальней от нас части комнаты
-      const farZ = walker.z < room.length / 2 ? room.length : 0;
-      walker.yaw = Math.atan2(room.width / 2 - walker.x, farZ - walker.z);
-      walker.gazeDist = Math.hypot(room.width / 2 - walker.x, farZ - walker.z);
+      // смотрим в окно (а без окна — в дальнюю часть комнаты)
+      let tx = room.width / 2;
+      let tz = walker.z < room.length / 2 ? room.length : 0;
+      if (data.window) {
+        const wf = windowFrame(data.window, room);
+        [tx, , tz] = wf.center;
+      }
+      walker.yaw = Math.atan2(tx - walker.x || 0.001, tz - walker.z);
+      // в окно смотрим чуть дальше — на улицу за ним
+      walker.gazeDist = Math.hypot(tx - walker.x, tz - walker.z) + (data.window ? 300 : 0);
       walker.pitch = gazePitch(walker.eye, walker.gazeDist);
       tallWarning();
       lockPointer();
@@ -483,8 +626,19 @@ export function createScene3D({
       if (!locked()) close();
       return;
     }
-    if (evt.code === 'KeyR' && !evt.repeat) {
-      rotateTarget();
+    if (evt.repeat) {
+      // удержание клавиши повторяет только ходьбу
+    } else if (evt.code === 'KeyR') {
+      rotateTarget(evt.shiftKey ? 270 : 90);
+      return;
+    } else if (evt.code === 'KeyF') {
+      rotateTarget(180);
+      return;
+    } else if (evt.code === 'KeyN') {
+      setDay(light.dayTarget < 0.5);
+      return;
+    } else if (evt.code === 'KeyL') {
+      toggleLamp();
       return;
     }
     if (mode === 'walk' && /^(Key[WASD]|Arrow|Shift)/.test(evt.code)) {
@@ -497,7 +651,9 @@ export function createScene3D({
 
   buttons.overview.addEventListener('click', () => setMode('overview'));
   buttons.walk.addEventListener('click', () => setMode('walk'));
-  buttons.rotate.addEventListener('click', () => rotateTarget());
+  for (const b of buttons.rotate) b.addEventListener('click', () => rotateTarget(Number(b.dataset.rot)));
+  buttons.day.addEventListener('click', () => setDay(light.dayTarget < 0.5));
+  buttons.lamp.addEventListener('click', toggleLamp);
   buttons.close.addEventListener('click', () => close());
 
   function open() {
@@ -534,6 +690,7 @@ export function createScene3D({
     }
     // если после поворота мебель оказалась на месте человека — даём выйти
     if (mode === 'walk' && hitsFurniture(walker.x, walker.z)) walker.ghost = true;
+    updateUi();
   }
 
   function close() {
