@@ -19,6 +19,11 @@ app.get('/api/catalog', async (req, res) => {
   }
 });
 
-app.listen(PORT, () => {
-  console.log(`Планировщик: http://localhost:${PORT}`);
-});
+// На Vercel приложение запускает сама платформа, локально — слушаем порт
+if (!process.env.VERCEL) {
+  app.listen(PORT, () => {
+    console.log(`Планировщик: http://localhost:${PORT}`);
+  });
+}
+
+export default app;
