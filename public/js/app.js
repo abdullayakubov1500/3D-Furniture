@@ -1,8 +1,9 @@
 // Состояние приложения, формы, кнопки и сообщения.
 import { t, getLang, setLang, applyStatic } from './i18n.js';
 import {
-  checkItem, findPlace, shortage, rotated, footprint, fitWindow, windowAt,
+  checkItem, findPlace, shortage, rotated, footprint, fitWindow, windowAt, placeSet,
 } from './geometry.js';
+import { DEFAULT_STYLE } from './furniture3d.js';
 import { createPlanner } from './planner.js';
 import { createScene3D } from './scene3d.js';
 
@@ -10,6 +11,10 @@ const state = {
   room: { width: 400, length: 350, height: 270 },
   items: [],
   catalog: [],
+  roomTypes: [],     // виды комнат из catalog.json: { id, name, style, base }
+  roomType: loadSaved('planner-room-type', 'living'),
+  view: loadSaved('planner-view', 'plan'), // plan | 3d | split
+  activePane: 'plan', // куда идут клавиши в режиме «План + 3D»
   selectedId: null,
   nextId: 1,
   flashId: null,     // предмет, который кратко подсвечивается красным
@@ -20,7 +25,7 @@ const state = {
   window: { side: 'bottom', offset: 140, width: 120, height: 140, sill: 85 },
 };
 
-let scene3d; // 3D-вид создаётся при первом открытии (null — WebGL недоступен)
+let scene3d; // 3D-вид создаётся при первом показе (null — WebGL недоступен)
 
 const HEIGHT_MIN = 100;
 const HEIGHT_MAX = 230;
@@ -33,8 +38,16 @@ function loadViewerHeight() {
   return 170;
 }
 
+function loadSaved(key, fallback) {
+  try { return localStorage.getItem(key) || fallback; } catch { return fallback; }
+}
+function save(key, value) {
+  try { localStorage.setItem(key, value); } catch { /* не критично */ }
+}
+
 const $ = (sel) => document.querySelector(sel);
 const roomForm = $('#room-form');
+const roomTypeSelect = $('#room-type');
 const addForm = $('#add-form');
 const catalogSelect = $('#catalog-select');
 const messageEl = $('#message');
@@ -67,7 +80,7 @@ function say(type, render) {
   state.message = { type, render };
   messageEl.className = `message ${type}`;
   messageEl.textContent = render();
-  if (scene3d?.isOpen()) toast(type, messageEl.textContent);
+  if (scene3d?.isOpen() && state.view === '3d') toast(type, messageEl.textContent);
 }
 
 // Всплывающее сообщение поверх 3D-вида
@@ -233,15 +246,29 @@ function renderList() {
   }
 }
 
+const roomTypeOf = () => state.roomTypes.find((r) => r.id === state.roomType);
+
+function renderRoomTypes() {
+  roomTypeSelect.replaceChildren(...state.roomTypes.map((r) => {
+    const opt = document.createElement('option');
+    opt.value = r.id;
+    opt.textContent = nameOf(r);
+    return opt;
+  }));
+  roomTypeSelect.value = state.roomType;
+}
+
+// В списке «Предмет» — только мебель для выбранного вида комнаты
 function renderCatalog() {
   const current = catalogSelect.value;
-  catalogSelect.replaceChildren(...state.catalog.map((c) => {
+  const list = state.catalog.filter((c) => c.rooms.includes(state.roomType));
+  catalogSelect.replaceChildren(...list.map((c) => {
     const opt = document.createElement('option');
     opt.value = c.id;
     opt.textContent = `${c.name[getLang()] ?? c.name.ru} (${c.w}×${c.l}×${c.h})`;
     return opt;
   }));
-  if (current) catalogSelect.value = current;
+  if (list.some((c) => c.id === current)) catalogSelect.value = current;
 }
 
 function render() {
@@ -254,6 +281,7 @@ function render() {
 function renderLang() {
   applyStatic();
   document.querySelectorAll('[data-lang]').forEach((b) => b.classList.toggle('active', b.dataset.lang === getLang()));
+  renderRoomTypes();
   renderCatalog();
   if (state.message) messageEl.textContent = state.message.render();
   scene3d?.refreshTexts();
@@ -280,6 +308,35 @@ function applyRoom(evt) {
     say('error', () => t('roomHasErrors', { list: bad.map(nameOf).join(', ') }));
   } else {
     say('ok', () => t('roomUpdated'));
+  }
+  render();
+}
+
+function changeRoomType() {
+  state.roomType = roomTypeSelect.value;
+  save('planner-room-type', state.roomType);
+  renderCatalog();
+  fillAddForm();
+  say('info', () => t('roomTypeChanged', { room: nameOf(roomTypeOf()) }));
+  render();
+}
+
+// Базовый набор: расставляем мебель типичную для вида комнаты вдоль стен
+function addBaseSet() {
+  const type = roomTypeOf();
+  if (!type) return;
+  if (state.items.length && !window.confirm(t('baseSetConfirm'))) return;
+  const { placed, skipped } = placeSet(type.base, state.catalog, state.room, [], state.nextId);
+  state.items = placed;
+  state.nextId += placed.length;
+  state.selectedId = null;
+  const names = (list) => list.map(nameOf).join(', ');
+  if (!placed.length) {
+    say('error', () => t('baseSetNone', { room: nameOf(type) }));
+  } else if (skipped.length) {
+    say('error', () => t('baseSetPartly', { room: nameOf(type), n: placed.length, skipped: names(skipped) }));
+  } else {
+    say('ok', () => t('baseSetDone', { room: nameOf(type), n: placed.length }));
   }
   render();
 }
@@ -436,64 +493,88 @@ function onWindowInput(evt) {
   render();
 }
 
-function open3d() {
-  if (scene3d === undefined) {
-    try {
-      scene3d = createScene3D({
-        root: $('#view3d'),
-        canvas: $('#canvas3d'),
-        prompt: $('#v3-prompt'),
-        help: $('#v3-help'),
-        crosshair: $('#v3-cross'),
-        heightInput: $('#v3-height'),
-        buttons: {
-          overview: $('#v3-overview'),
-          walk: $('#v3-walk'),
-          rotate: [...document.querySelectorAll('#view3d [data-rot]')],
-          day: $('#v3-day'),
-          lamp: $('#v3-lamp'),
-          close: $('#v3-close'),
-        },
-        t,
-        getData: () => ({
-          room: state.room,
-          items: state.items,
-          badIds: badIds(),
-          selectedId: state.selectedId,
-          viewerHeight: state.viewerHeight,
-          window: state.window,
-        }),
-        onSelect: (id) => {
-          state.selectedId = id;
-          render();
-        },
-        onRotate: (id, by) => {
-          const it = byId(id);
-          if (!it) return;
-          state.selectedId = id;
-          rotateItem(it, by);
-        },
-        notify: toast,
-        onClose: () => {
-          $('#v3-toast').hidden = true;
-          render();
-        },
-      });
-    } catch (err) {
-      console.error(err);
-      scene3d = null;
+function ensureScene() {
+  if (scene3d !== undefined) return scene3d;
+  try {
+    scene3d = createScene3D({
+      root: $('#view3d'),
+      canvas: $('#canvas3d'),
+      prompt: $('#v3-prompt'),
+      help: $('#v3-help'),
+      crosshair: $('#v3-cross'),
+      heightInput: $('#v3-height'),
+      buttons: {
+        overview: $('#v3-overview'),
+        walk: $('#v3-walk'),
+        rotate: [...document.querySelectorAll('#view3d [data-rot]')],
+        day: $('#v3-day'),
+        lamp: $('#v3-lamp'),
+        full: $('#v3-full'),
+      },
+      t,
+      getData: () => ({
+        room: state.room,
+        items: state.items,
+        badIds: badIds(),
+        selectedId: state.selectedId,
+        viewerHeight: state.viewerHeight,
+        window: state.window,
+        style: roomTypeOf()?.style ?? DEFAULT_STYLE,
+      }),
+      onSelect: (id) => {
+        state.selectedId = id;
+        render();
+      },
+      onRotate: (id, by) => {
+        const it = byId(id);
+        if (!it) return;
+        state.selectedId = id;
+        rotateItem(it, by);
+      },
+      notify: toast,
+      isKeyTarget: () => state.view === '3d' || state.activePane === '3d',
+      onActivate: () => setActivePane('3d'),
+    });
+  } catch (err) {
+    console.error(err);
+    scene3d = null;
+  }
+  return scene3d;
+}
+
+function setActivePane(pane) {
+  state.activePane = pane;
+  $('.pane-plan').classList.toggle('active', pane === 'plan');
+  $('#view3d').classList.toggle('active', pane === '3d');
+}
+
+// Режим просмотра: только план, только 3D или оба рядом
+function setView(view) {
+  if (!['plan', '3d', 'split'].includes(view)) view = 'plan';
+  state.view = view;
+  save('planner-view', view);
+  $('#views').className = `views view-${view}`;
+  document.querySelectorAll('.view-switch [data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
+  if (view === 'plan') {
+    scene3d?.hide();
+    $('#v3-toast').hidden = true;
+    setActivePane('plan');
+  } else {
+    if (!ensureScene()) {
+      say('error', () => t('noWebgl'));
+      setView('plan');
+      return;
     }
+    $('#v3-height').value = state.viewerHeight;
+    setActivePane(view === '3d' ? '3d' : state.activePane);
+    scene3d.show();
   }
-  if (!scene3d) {
-    say('error', () => t('noWebgl'));
-    return;
-  }
-  $('#v3-height').value = state.viewerHeight;
-  scene3d.open();
+  planner.draw();
 }
 
 function onKey(evt) {
-  if (scene3d?.isOpen()) return;
+  // клавиши плана работают, когда план виден и активен
+  if (state.view === '3d' || (state.view === 'split' && state.activePane !== 'plan')) return;
   if (evt.target.closest('input, select, textarea') || planner.isDragging()) return;
   const step = evt.shiftKey ? 10 : 1;
   const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
@@ -520,7 +601,12 @@ async function init() {
   });
   $('#btn-find').addEventListener('click', findForSelected);
   $('#btn-delete').addEventListener('click', deleteSelected);
-  $('#btn-3d').addEventListener('click', open3d);
+  roomTypeSelect.addEventListener('change', changeRoomType);
+  $('#btn-base-set').addEventListener('click', addBaseSet);
+  document.querySelectorAll('.view-switch [data-view]').forEach((b) => {
+    b.addEventListener('click', () => setView(b.dataset.view));
+  });
+  $('.pane-plan').addEventListener('pointerdown', () => setActivePane('plan'), true);
   windowForm.addEventListener('input', onWindowInput);
   windowForm.addEventListener('change', onWindowInput);
   windowForm.addEventListener('submit', (e) => e.preventDefault());
@@ -540,12 +626,16 @@ async function init() {
   try {
     const res = await fetch('/api/catalog');
     if (!res.ok) throw new Error(res.status);
-    state.catalog = await res.json();
+    const data = await res.json();
+    state.catalog = data.items;
+    state.roomTypes = data.rooms;
+    if (!roomTypeOf()) state.roomType = state.roomTypes[0]?.id;
   } catch {
     say('error', () => t('catalogError'));
   }
   renderLang();
   fillAddForm();
+  setView(state.view);
 }
 
 init();

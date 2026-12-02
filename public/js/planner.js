@@ -170,6 +170,20 @@ export function createPlanner(canvas, hooks) {
     else if (rot === 180) ctx.fillRect(x + inset, y + 2, w - 2 * inset, t);
     else if (rot === 270) ctx.fillRect(x + w - 2 - t, y + inset, t, l - 2 * inset);
     else ctx.fillRect(x + inset, y + l - 2 - t, w - 2 * inset, t);
+
+    // Стрелка «куда смотрит» лицевая сторона: от полосы наружу из центра края
+    const dir = { 0: [0, 1], 90: [-1, 0], 180: [0, -1], 270: [1, 0] }[rot] ?? [0, 1];
+    const s = Math.max(5, Math.min(11, Math.min(w, l) * 0.22));
+    const cx = x + w / 2 + dir[0] * (w / 2 - t - 4 - s);
+    const cy = y + l / 2 + dir[1] * (l / 2 - t - 4 - s);
+    if (Math.min(w, l) < 3 * s) return; // слишком мелко — хватает полосы
+    const [dx, dy] = dir;
+    ctx.beginPath();
+    ctx.moveTo(cx + dx * s, cy + dy * s);                        // остриё
+    ctx.lineTo(cx - dx * s * 0.2 - dy * s, cy - dy * s * 0.2 + dx * s);
+    ctx.lineTo(cx - dx * s * 0.2 + dy * s, cy - dy * s * 0.2 - dx * s);
+    ctx.closePath();
+    ctx.fill();
   }
 
   function line(x1, y1, x2, y2) {
@@ -193,7 +207,7 @@ export function createPlanner(canvas, hooks) {
     hooks.onSelect(it ? it.id : null);
     if (!it) return;
     drag = { id: it.id, dx: p.x - it.x, dy: p.y - it.y, pointerId: evt.pointerId };
-    canvas.setPointerCapture(evt.pointerId);
+    try { canvas.setPointerCapture(evt.pointerId); } catch { /* без захвата тоже работает */ }
     canvas.style.cursor = 'grabbing';
     hooks.onDragStart(it.id);
   });

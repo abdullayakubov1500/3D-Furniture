@@ -14,7 +14,16 @@ const C = {
   blanket: [0.62, 0.71, 0.80],
   white: [0.93, 0.93, 0.91],
   metal: [0.33, 0.34, 0.37],
+  steel: [0.72, 0.74, 0.77],
   red: [0.9, 0.2, 0.2],
+  ceramic: [0.97, 0.97, 0.98],
+  black: [0.12, 0.12, 0.13],
+  stone: [0.42, 0.42, 0.45],
+  terracotta: [0.72, 0.4, 0.27],
+  leaf: [0.24, 0.52, 0.24],
+  water: [0.62, 0.8, 0.9],
+  toyRed: [0.85, 0.3, 0.28],
+  toyYellow: [0.95, 0.78, 0.25],
 };
 
 // Локальные координаты предмета: u — по ширине (0..w), v — по длине (0..l),
@@ -33,20 +42,22 @@ function makeBuilder(boxes, w, l, h) {
 }
 
 // Корпусная мебель: цоколь, корпус, столешница, двери/ящики с ручками спереди.
-function cabinet(add, w, l, h, { doors = 0, drawers = 0, body = C.wood } = {}) {
+function cabinet(add, w, l, h, {
+  doors = 0, drawers = 0, body = C.wood, facade = C.woodLight, topColor = C.woodDark, top: topH = 3,
+} = {}) {
   const plinth = Math.min(8, h * 0.08);
-  const top = Math.min(3, h * 0.05);
+  const top = Math.min(topH, h * 0.05 * (topH / 3));
   const front = Math.min(1.5, l * 0.05); // толщина фасадных деталей
   const inset = Math.min(2, w * 0.05, l * 0.05);
   add(inset, 0, inset, w - inset, plinth, l - inset, C.woodDark);
   add(0, plinth, 0, w, h - top, l - front, body);
-  add(0, h - top, 0, w, h, l, C.woodDark);
+  add(0, h - top, 0, w, h, l, topColor);
   const fy0 = plinth + 1;
   const fy1 = h - top - 1;
   if (doors > 0) {
     const dw = w / doors;
     for (let i = 0; i < doors; i++) {
-      add(i * dw + 0.5, fy0, l - front, (i + 1) * dw - 0.5, fy1, l, C.woodLight);
+      add(i * dw + 0.5, fy0, l - front, (i + 1) * dw - 0.5, fy1, l, facade);
       const hx = i % 2 === 0 ? (i + 1) * dw - 6 : i * dw + 4;
       const hy = Math.min(fy1 - 4, fy0 + (fy1 - fy0) * 0.5);
       add(hx, hy - 8, l - front, hx + 2, hy + 8, l, C.metal);
@@ -55,7 +66,7 @@ function cabinet(add, w, l, h, { doors = 0, drawers = 0, body = C.wood } = {}) {
   if (drawers > 0) {
     const dh = (fy1 - fy0) / drawers;
     for (let i = 0; i < drawers; i++) {
-      add(0.5, fy0 + i * dh + 0.5, l - front, w - 0.5, fy0 + (i + 1) * dh - 0.5, l, C.woodLight);
+      add(0.5, fy0 + i * dh + 0.5, l - front, w - 0.5, fy0 + (i + 1) * dh - 0.5, l, facade);
       const hy = fy0 + (i + 0.5) * dh;
       add(w / 2 - 8, hy - 1, l - front, w / 2 + 8, hy + 1, l, C.metal);
     }
@@ -136,6 +147,132 @@ function armchair(add, w, l, h) {
   sofa(add, w, l, h);
 }
 
+function coffeeTable(add, w, l, h) {
+  table(add, w, l, h);
+  add(4, h * 0.25, 4, w - 4, h * 0.25 + 2, l - 4, C.woodDark); // нижняя полка
+}
+
+function stool(add, w, l, h) {
+  const leg = Math.min(4, w * 0.12, l * 0.12);
+  for (const [u, v] of [[2, 2], [w - 2 - leg, 2], [2, l - 2 - leg], [w - 2 - leg, l - 2 - leg]]) {
+    add(u, 0, v, u + leg, h - 3, v + leg, C.woodDark);
+  }
+  add(0, h - 3, 0, w, h, l, C.wood);
+}
+
+function toyBox(add, w, l, h) {
+  add(0, 0, 0, w, h - 4, l, C.toyYellow);
+  add(0, h - 4, 0, w, h, l, C.toyRed);           // крышка
+  add(w * 0.35, h * 0.35, l - 1, w * 0.65, h * 0.6, l, C.toyRed); // аппликация спереди
+}
+
+function plant(add, w, l, h) {
+  const pot = Math.min(h * 0.3, 35);
+  add(w * 0.18, 0, l * 0.18, w * 0.82, pot, l * 0.82, C.terracotta);
+  add(w * 0.46, pot, l * 0.46, w * 0.54, h * 0.55, l * 0.54, C.woodDark); // стебель
+  add(0, h * 0.45, 0, w, h * 0.8, l, C.leaf);
+  add(w * 0.15, h * 0.8, l * 0.15, w * 0.85, h, l * 0.85, [0.3, 0.6, 0.28]);
+}
+
+// Кухонные модули: белый корпус, серая столешница
+function kitchenCabinet(add, w, l, h) {
+  cabinet(add, w, l, h, { doors: w > 60 ? 2 : 1, body: C.white, facade: C.ceramic, topColor: C.stone, top: 4 });
+}
+
+function sinkUnit(add, w, l, h) {
+  kitchenCabinet(add, w, l, h);
+  add(w * 0.2, h - 1.5, l * 0.25, w * 0.8, h, l * 0.8, C.steel);     // чаша мойки
+  add(w * 0.47, h - 4, 2, w * 0.53, h, 6, C.steel);                    // смеситель (не выше h)
+}
+
+function stove(add, w, l, h) {
+  add(0, 0, 0, w, h - 3, l - 1, C.white);
+  add(0, h - 3, 0, w, h, l, C.black);                                  // варочная поверхность
+  for (const [u, v] of [[0.28, 0.3], [0.72, 0.3], [0.28, 0.7], [0.72, 0.7]]) {
+    add(w * u - 7, h - 0.5, l * v - 7, w * u + 7, h, l * v + 7, C.metal); // конфорки
+  }
+  add(w * 0.1, h * 0.15, l - 1, w * 0.9, h * 0.65, l, C.black);        // стекло духовки
+  add(w * 0.1, h * 0.72, l - 1, w * 0.9, h * 0.8, l, C.metal);         // панель ручек
+}
+
+function fridge(add, w, l, h) {
+  add(0, 0, 0, w, h, l - 1.5, C.ceramic);
+  const split = h * 0.62;
+  add(0.5, 1, l - 1.5, w - 0.5, split - 0.5, l, C.white);              // нижняя дверь
+  add(0.5, split + 0.5, l - 1.5, w - 0.5, h - 1, l, C.white);          // верхняя дверь
+  add(w - 7, split - 30, l - 1.5, w - 5, split - 8, l, C.steel);
+  add(w - 7, split + 8, l - 1.5, w - 5, split + 30, l, C.steel);
+}
+
+function washer(add, w, l, h) {
+  add(0, 0, 0, w, h, l - 1, C.ceramic);
+  add(w * 0.2, h * 0.15, l - 1, w * 0.8, h * 0.15 + w * 0.6, l, C.black); // люк
+  add(w * 0.28, h * 0.15 + w * 0.08, l - 1.2, w * 0.72, h * 0.15 + w * 0.52, l, C.water);
+  add(2, h - 12, l - 1, w - 2, h - 3, l, C.steel);                       // панель управления
+}
+
+function bathtub(add, w, l, h) {
+  const wall = Math.min(8, w * 0.1, l * 0.1);
+  add(0, 0, 0, w, h * 0.3, l, C.ceramic);                 // дно
+  add(wall, h * 0.3, wall, w - wall, h * 0.32, l - wall, C.water);
+  add(0, h * 0.3, 0, wall, h, l, C.ceramic);              // борта
+  add(w - wall, h * 0.3, 0, w, h, l, C.ceramic);
+  add(wall, h * 0.3, 0, w - wall, h, wall, C.ceramic);
+  add(wall, h * 0.3, l - wall, w - wall, h, l, C.ceramic);
+  add(4, h - 6, wall * 0.3, 10, h, wall, C.steel);        // смеситель на борту
+}
+
+function shower(add, w, l, h) {
+  add(0, 0, 0, w, 15, l, C.ceramic);                      // поддон
+  add(0, 15, 0, w, h, 2, [0.86, 0.9, 0.93]);              // задняя стенка
+  add(0, 15, 0, 2, h, l, [0.86, 0.9, 0.93]);              // боковая стенка
+  add(w - 3, 15, l - 3, w, h, l, C.steel);                // стойки стеклянной двери
+  add(w - 3, 15, 2, w, h, 5, C.steel);
+  add(2, 15, l - 3, 5, h, l, C.steel);
+  add(2, h - 3, l - 3, w, h, l, C.steel);                 // верхняя планка
+  add(w - 3, h - 3, 2, w, h, l, C.steel);
+  add(w * 0.4, h - 30, 2, w * 0.6, h - 26, 14, C.steel);  // лейка
+}
+
+function washbasin(add, w, l, h) {
+  cabinet(add, w, l, h - 12, { doors: 1, body: C.white, facade: C.ceramic, topColor: C.white });
+  add(0, h - 12, 0, w, h - 4, l, C.ceramic);              // раковина
+  add(w * 0.2, h - 4.5, l * 0.3, w * 0.8, h - 4, l * 0.85, C.water);
+  add(w * 0.46, h - 4, 2, w * 0.54, h, 8, C.steel);       // смеситель
+}
+
+function smallBasin(add, w, l, h) {
+  add(w * 0.35, 0, 0, w * 0.65, h - 15, l * 0.5, C.ceramic); // ножка-пьедестал
+  add(0, h - 15, 0, w, h - 4, l, C.ceramic);
+  add(w * 0.2, h - 4.5, l * 0.3, w * 0.8, h - 4, l * 0.85, C.water);
+  add(w * 0.45, h - 4, 2, w * 0.55, h, 7, C.steel);
+}
+
+function toilet(add, w, l, h) {
+  const tank = Math.min(18, l * 0.28);
+  add(0, h * 0.5, 0, w, h, tank, C.ceramic);              // бачок у стены
+  add(w * 0.25, 0, tank * 0.6, w * 0.75, h * 0.45, l * 0.8, C.ceramic); // основание
+  add(0, h * 0.4, tank, w, h * 0.5, l, C.ceramic);        // чаша
+  add(1, h * 0.5, tank + 1, w - 1, h * 0.53, l - 1, C.white); // сиденье
+  add(w * 0.4, h - 1, tank * 0.3, w * 0.6, h, tank * 0.7, C.steel); // кнопка смыва
+}
+
+function bench(add, w, l, h) {
+  const leg = Math.min(5, w * 0.08, l * 0.1);
+  for (const [u, v] of [[2, 2], [w - 2 - leg, 2], [2, l - 2 - leg], [w - 2 - leg, l - 2 - leg]]) {
+    add(u, 0, v, u + leg, h - 10, v + leg, C.woodDark);
+  }
+  add(0, h - 10, 0, w, h - 7, l, C.wood);
+  add(1, h - 7, 1, w - 1, h, l - 1, C.fabric);            // мягкое сиденье
+}
+
+function coatRack(add, w, l, h) {
+  add(w * 0.15, 0, l * 0.15, w * 0.85, 4, l * 0.85, C.woodDark); // основание
+  add(w * 0.45, 4, l * 0.45, w * 0.55, h, l * 0.55, C.wood);     // стойка
+  add(0, h - 20, l * 0.46, w, h - 16, l * 0.54, C.wood);         // крючки крест-накрест
+  add(w * 0.46, h - 30, 0, w * 0.54, h - 26, l, C.wood);
+}
+
 const MODELS = {
   wardrobe: (add, w, l, h) => cabinet(add, w, l, h, { doors: 2 }),
   dresser: (add, w, l, h) => cabinet(add, w, l, h, { drawers: 3 }),
@@ -145,10 +282,29 @@ const MODELS = {
   'bed-single': bed,
   sofa,
   armchair,
+  'coffee-table': coffeeTable,
   'dining-table': table,
+  'small-table': table,
   desk,
   chair,
+  stool,
   shelf,
+  'shoe-rack': shelf,
+  'toy-box': toyBox,
+  plant,
+  'kitchen-cabinet': kitchenCabinet,
+  'sink-unit': sinkUnit,
+  stove,
+  fridge,
+  washer,
+  bathtub,
+  shower,
+  washbasin,
+  'small-basin': smallBasin,
+  toilet,
+  'bath-cabinet': (add, w, l, h) => cabinet(add, w, l, h, { doors: 1, body: C.white, facade: C.ceramic, topColor: C.white }),
+  bench,
+  'coat-rack': coatRack,
 };
 
 // Коробки предмета в мировых координатах. Поворот по часовой стрелке на плане:
@@ -186,8 +342,7 @@ export const WALL_T = 12; // толщина стены, см
 // Стена с проёмом. a — координата вдоль стены, d — поперёк (толщина), y — вверх.
 // toWorld переводит локальную коробку в мировую. inner — d внутренней грани,
 // inward — в какую сторону по d находится комната (+1 или −1).
-function wallWithHole({ a0, a1, d0, d1, H, hole, toWorld, inner, inward }) {
-  const wall = [0.92, 0.89, 0.83];
+function wallWithHole({ a0, a1, d0, d1, H, hole, toWorld, inner, inward, wall }) {
   const frame = [0.97, 0.97, 0.95];
   const boxes = [];
   const add = (b, color) => {
@@ -220,8 +375,12 @@ function wallWithHole({ a0, a1, d0, d1, H, hole, toWorld, inner, inward }) {
   return boxes;
 }
 
+export const DEFAULT_STYLE = { floor: [0.76, 0.6, 0.44], wall: [0.92, 0.89, 0.83], tile: 50 };
+
 // Пол, стены с окном (каждая отдельно, чтобы в обзоре прятать ближние) и потолок.
-export function roomBoxes(room, win = null) {
+// style — цвета пола и стен по типу комнаты (кухня, ванная…).
+export function roomBoxes(room, win = null, style = DEFAULT_STYLE) {
+  const wall = style.wall || DEFAULT_STYLE.wall;
   const W = room.width;
   const L = room.length;
   const H = room.height;
@@ -230,12 +389,12 @@ export function roomBoxes(room, win = null) {
   const xz = (b) => ({ x0: b.a0, x1: b.a1, y0: b.y0, y1: b.y1, z0: b.d0, z1: b.d1 }); // верхняя/нижняя
   const zx = (b) => ({ x0: b.d0, x1: b.d1, y0: b.y0, y1: b.y1, z0: b.a0, z1: b.a1 }); // левая/правая
   return {
-    floor: [{ x0: -t, y0: -6, z0: -t, x1: W + t, y1: 0, z1: L + t, color: [0.76, 0.6, 0.44] }],
+    floor: [{ x0: -t, y0: -6, z0: -t, x1: W + t, y1: 0, z1: L + t, color: style.floor || DEFAULT_STYLE.floor }],
     walls: {
-      top: wallWithHole({ a0: 0, a1: W, d0: -t, d1: 0, H, hole: hole('top'), toWorld: xz, inner: 0, inward: 1 }),
-      bottom: wallWithHole({ a0: 0, a1: W, d0: L, d1: L + t, H, hole: hole('bottom'), toWorld: xz, inner: L, inward: -1 }),
-      left: wallWithHole({ a0: -t, a1: L + t, d0: -t, d1: 0, H, hole: hole('left'), toWorld: zx, inner: 0, inward: 1 }),
-      right: wallWithHole({ a0: -t, a1: L + t, d0: W, d1: W + t, H, hole: hole('right'), toWorld: zx, inner: W, inward: -1 }),
+      top: wallWithHole({ a0: 0, a1: W, d0: -t, d1: 0, H, hole: hole('top'), toWorld: xz, inner: 0, inward: 1 , wall }),
+      bottom: wallWithHole({ a0: 0, a1: W, d0: L, d1: L + t, H, hole: hole('bottom'), toWorld: xz, inner: L, inward: -1 , wall }),
+      left: wallWithHole({ a0: -t, a1: L + t, d0: -t, d1: 0, H, hole: hole('left'), toWorld: zx, inner: 0, inward: 1 , wall }),
+      right: wallWithHole({ a0: -t, a1: L + t, d0: W, d1: W + t, H, hole: hole('right'), toWorld: zx, inner: W, inward: -1 , wall }),
     },
     ceiling: [{ x0: -t, y0: H, z0: -t, x1: W + t, y1: H + 4, z1: L + t, color: [0.97, 0.97, 0.96] }],
   };

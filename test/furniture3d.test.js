@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { furnitureBoxes, roomBoxes } from '../public/js/furniture3d.js';
 import { rectOf } from '../public/js/geometry.js';
 
-const catalog = JSON.parse(readFileSync(new URL('../catalog.json', import.meta.url), 'utf8'));
+const catalog = JSON.parse(readFileSync(new URL('../catalog.json', import.meta.url), 'utf8')).items;
 const EPS = 1e-9;
 
 function assertInside(item) {

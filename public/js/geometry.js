@@ -218,3 +218,48 @@ export function windowAt(p, win, room) {
   const along = side === 'top' || side === 'bottom' ? p.x : p.y;
   return fitWindow({ ...win, side, offset: along - win.width / 2 }, room);
 }
+
+// ---------- базовый набор мебели ----------
+// Поворот по умолчанию — спинкой к стене: у верхней 0°, у правой 90°,
+// у нижней 180°, у левой 270°.
+const WALL_ROT = { top: 0, right: 90, bottom: 180, left: 270, center: 0 };
+
+// Желаемая позиция предмета: у стены wall, на доле t вдоль неё (0 — начало, 1 — конец).
+export function anchorPosition(item, room, wall, t = 0.5) {
+  const f = footprint(item);
+  const along = (len, size) => Math.round(Math.max(0, len - size) * Math.min(1, Math.max(0, t)));
+  switch (wall) {
+    case 'top': return { x: along(room.width, f.w), y: 0 };
+    case 'bottom': return { x: along(room.width, f.w), y: room.length - f.l };
+    case 'left': return { x: 0, y: along(room.length, f.l) };
+    case 'right': return { x: room.width - f.w, y: along(room.length, f.l) };
+    default: return { x: Math.round((room.width - f.w) / 2), y: Math.round((room.length - f.l) / 2) };
+  }
+}
+
+// Расставляет набор: каждый предмет ставится как можно ближе к своей желаемой
+// позиции (через findPlace). Возвращает { placed, skipped }.
+// set — [{ id, wall, t, rot }], catalog — [{ id, name, w, l, h }].
+export function placeSet(set, catalog, room, existing = [], firstId = 1) {
+  const items = [...existing];
+  const placed = [];
+  const skipped = [];
+  let nextId = firstId;
+  for (const entry of set) {
+    const c = catalog.find((x) => x.id === entry.id);
+    if (!c) continue;
+    const rot = entry.rot ?? WALL_ROT[entry.wall] ?? 0;
+    const item = { id: nextId, catalogId: c.id, name: c.name, w: c.w, l: c.l, h: c.h, rot, x: 0, y: 0 };
+    Object.assign(item, anchorPosition(item, room, entry.wall, entry.t));
+    const place = findPlace(item, room, items);
+    if (!place) {
+      skipped.push(item);
+      continue;
+    }
+    Object.assign(item, place);
+    items.push(item);
+    placed.push(item);
+    nextId += 1;
+  }
+  return { placed, skipped };
+}

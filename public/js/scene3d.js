@@ -78,6 +78,7 @@ varying vec3 vColor;
 varying vec3 vWorld;
 varying float vEmit;
 uniform vec3 uRoom;     // ширина, высота, длина
+uniform float uTile;    // шаг линий на полу (плитка, паркет), см
 uniform vec3 uEye;
 uniform vec3 uSky;
 uniform vec3 uSunDir;   // направление на солнце (ночью — на луну)
@@ -108,9 +109,9 @@ void main() {
 
   vec3 n = normalize(vNormal);
   vec3 base = vColor;
-  // сетка на полу комнаты: тонкие линии каждые 50 см
+  // линии на полу комнаты: плитка или паркет с шагом uTile
   if (n.y > 0.9 && abs(vWorld.y) < 0.5 && vWorld.x > 0.0 && vWorld.z > 0.0 && vWorld.x < uRoom.x && vWorld.z < uRoom.z) {
-    vec2 g = abs(fract(vWorld.xz / 50.0 + 0.5) - 0.5) * 50.0;
+    vec2 g = abs(fract(vWorld.xz / uTile + 0.5) - 0.5) * uTile;
     base = mix(base, base * 0.85, 1.0 - smoothstep(0.4, 1.2, min(g.x, g.y)));
   }
 
@@ -235,7 +236,7 @@ function rayBox(o, d, b) {
 
 export function createScene3D({
   root, canvas, prompt, help, crosshair, buttons, heightInput, t,
-  getData, onSelect, onRotate, onClose, notify,
+  getData, onSelect, onRotate, notify, isKeyTarget, onActivate,
 }) {
   const gl = canvas.getContext('webgl', { antialias: true });
   if (!gl) return null;
@@ -252,10 +253,13 @@ export function createScene3D({
     emit: gl.getAttribLocation(prog, 'aEmit'),
   };
   for (const u of ['uViewProj', 'uRoom', 'uEye', 'uSky', 'uSunDir', 'uDay', 'uLamp', 'uLampPos',
-    'uHasWin', 'uWinC', 'uWinN', 'uWinU', 'uWinHalf']) {
+    'uHasWin', 'uWinC', 'uWinN', 'uWinU', 'uWinHalf', 'uTile']) {
     loc[u] = gl.getUniformLocation(prog, u);
   }
-  const buffer = gl.createBuffer();
+  const buffer = gl.createBuffer();       // комната и мебель — пересобираются при каждом изменении
+  const worldBuffer = gl.createBuffer();  // ландшафт, солнце и луна — только при смене размеров комнаты
+  let worldKey = '';
+  let worldCount = 0;
 
   let data = null;      // { room, items, badIds, selectedId, viewerHeight }
   let room = null;
@@ -283,26 +287,48 @@ export function createScene3D({
       ranges[name] = { first, count: out.length / FLOATS - first };
     };
     ranges = {};
-    const rb = roomBoxes(room, data.window);
+    const rb = roomBoxes(room, data.window, data.style);
     const furniture = data.items.flatMap((it) => furnitureBoxes(it, {
       bad: data.badIds.has(it.id),
       selected: it.id === data.selectedId,
     }));
-    // солнце и луна — далёкие светящиеся квадраты по своим направлениям
-    const center = [room.width / 2, 0, room.length / 2];
-    const disc = (dir, hw, emit) => {
-      const c = [center[0] + dir[0] * 9000, center[1] + dir[1] * 9000, center[2] + dir[2] * 9000];
-      return { x0: c[0] - hw, x1: c[0] + hw, y0: c[1] - hw, y1: c[1] + hw, z0: c[2] - hw, z1: c[2] + hw, color: [1, 1, 1], emit };
-    };
-    add('static', [
-      ...rb.floor, ...furniture, ...lampBoxes(room), ...landscapeBoxes(room),
-      disc(SUN_DIR, 380, 2), disc(MOON_DIR, 260, 3),
-    ]);
+    add('static', [...rb.floor, ...furniture, ...lampBoxes(room)]);
     for (const side of Object.keys(rb.walls)) add(`wall-${side}`, rb.walls[side]);
     add('ceiling', rb.ceiling);
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), gl.STATIC_DRAW);
     walker.eye = eyeLevel(data.viewerHeight, room.height);
+    buildWorld();
+  }
+
+  // Ландшафт вокруг дома и небесные светила
+  function buildWorld() {
+    const key = `${room.width}x${room.length}`;
+    if (key === worldKey) return;
+    worldKey = key;
+    const out = [];
+    const center = [room.width / 2, 0, room.length / 2];
+    const disc = (dir, hw, emit) => {
+      const c = [center[0] + dir[0] * 9000, center[1] + dir[1] * 9000, center[2] + dir[2] * 9000];
+      return { x0: c[0] - hw, x1: c[0] + hw, y0: c[1] - hw, y1: c[1] + hw, z0: c[2] - hw, z1: c[2] + hw, color: [1, 1, 1], emit };
+    };
+    [...landscapeBoxes(room), disc(SUN_DIR, 380, 2), disc(MOON_DIR, 260, 3)].forEach((b) => pushBox(out, b));
+    worldCount = out.length / FLOATS;
+    gl.bindBuffer(gl.ARRAY_BUFFER, worldBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), gl.STATIC_DRAW);
+  }
+
+  function bindAttributes(buf) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    const stride = FLOATS * 4;
+    gl.enableVertexAttribArray(loc.pos);
+    gl.vertexAttribPointer(loc.pos, 3, gl.FLOAT, false, stride, 0);
+    gl.enableVertexAttribArray(loc.normal);
+    gl.vertexAttribPointer(loc.normal, 3, gl.FLOAT, false, stride, 12);
+    gl.enableVertexAttribArray(loc.color);
+    gl.vertexAttribPointer(loc.color, 3, gl.FLOAT, false, stride, 24);
+    gl.enableVertexAttribArray(loc.emit);
+    gl.vertexAttribPointer(loc.emit, 1, gl.FLOAT, false, stride, 36);
   }
 
   // ---------- столкновения при ходьбе ----------
@@ -391,6 +417,7 @@ export function createScene3D({
     gl.useProgram(prog);
     gl.uniformMatrix4fv(loc.uViewProj, false, new Float32Array(multiply(proj, view)));
     gl.uniform3f(loc.uRoom, W, H, L);
+    gl.uniform1f(loc.uTile, data.style?.tile || 50);
     gl.uniform3fv(loc.uEye, eye);
     gl.uniform3fv(loc.uSky, sky);
     gl.uniform3fv(loc.uSunDir, norm(mix3(MOON_DIR, SUN_DIR, light.day)));
@@ -405,16 +432,9 @@ export function createScene3D({
       gl.uniform3fv(loc.uWinU, win.u);
       gl.uniform2fv(loc.uWinHalf, win.half);
     }
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    const stride = FLOATS * 4;
-    gl.enableVertexAttribArray(loc.pos);
-    gl.vertexAttribPointer(loc.pos, 3, gl.FLOAT, false, stride, 0);
-    gl.enableVertexAttribArray(loc.normal);
-    gl.vertexAttribPointer(loc.normal, 3, gl.FLOAT, false, stride, 12);
-    gl.enableVertexAttribArray(loc.color);
-    gl.vertexAttribPointer(loc.color, 3, gl.FLOAT, false, stride, 24);
-    gl.enableVertexAttribArray(loc.emit);
-    gl.vertexAttribPointer(loc.emit, 1, gl.FLOAT, false, stride, 36);
+    bindAttributes(worldBuffer);
+    gl.drawArrays(gl.TRIANGLES, 0, worldCount);
+    bindAttributes(buffer);
 
     const drawRange = (name) => {
       const rg = ranges[name];
@@ -523,6 +543,34 @@ export function createScene3D({
     // в прогулке поворачиваем то, что под прицелом, поэтому кнопки доступны всегда
     const none = !data || data.selectedId === null || data.selectedId === undefined;
     for (const b of buttons.rotate) b.disabled = none && mode !== 'walk';
+    const full = document.fullscreenElement === root || root.classList.contains('fs-fallback');
+    buttons.full.textContent = full ? t('exitFullscreen') : t('fullscreen');
+  }
+
+  // Во весь экран: Fullscreen API, а если браузер не даёт — панель на всё окно
+  function toggleFullscreen() {
+    if (document.fullscreenElement === root) {
+      document.exitFullscreen().catch(() => {});
+    } else if (root.classList.contains('fs-fallback')) {
+      root.classList.remove('fs-fallback');
+    } else if (root.requestFullscreen) {
+      root.requestFullscreen().catch(() => {
+        root.classList.add('fs-fallback');
+        updateUi();
+      });
+    } else {
+      root.classList.add('fs-fallback');
+    }
+    updateUi();
+  }
+
+  function resetOrbit() {
+    // на узком экране отходим дальше, чтобы комната поместилась по ширине
+    const size = Math.max(room.width, room.length, room.height);
+    const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
+    orbit.dist = (size * 1.9) / Math.min(1, Math.max(0.4, aspect));
+    orbit.yaw = 0.65;
+    orbit.pitch = 0.8;
   }
 
   function tallWarning() {
@@ -562,6 +610,9 @@ export function createScene3D({
     keys.clear();
     updateUi();
   }
+
+  // клик по 3D-панели делает её получателем клавиш
+  root.addEventListener('pointerdown', () => onActivate(), true);
 
   canvas.addEventListener('pointerdown', (evt) => {
     if (mode === 'walk' && locked()) {
@@ -622,8 +673,9 @@ export function createScene3D({
       if (evt.code === 'Escape' || evt.code === 'Enter') heightInput.blur();
       return;
     }
+    if (evt.target.closest?.('input, select, textarea') || !isKeyTarget()) return;
     if (evt.code === 'Escape') {
-      if (!locked()) close();
+      if (!locked() && root.classList.contains('fs-fallback')) toggleFullscreen();
       return;
     }
     if (evt.repeat) {
@@ -654,21 +706,20 @@ export function createScene3D({
   for (const b of buttons.rotate) b.addEventListener('click', () => rotateTarget(Number(b.dataset.rot)));
   buttons.day.addEventListener('click', () => setDay(light.dayTarget < 0.5));
   buttons.lamp.addEventListener('click', toggleLamp);
-  buttons.close.addEventListener('click', () => close());
+  buttons.full.addEventListener('click', () => toggleFullscreen());
+  document.addEventListener('fullscreenchange', updateUi);
 
-  function open() {
+  let shownOnce = false;
+
+  // Показать 3D (панель уже видна на странице): запускаем отрисовку
+  function show() {
+    if (running) return;
     load();
-    mode = 'overview';
-    root.hidden = false;
-    // на узком экране отходим дальше, чтобы комната поместилась по ширине
-    const size = Math.max(room.width, room.length, room.height);
-    const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
-    orbit.dist = (size * 1.9) / Math.min(1, Math.max(0.4, aspect));
-    orbit.yaw = 0.65;
-    orbit.pitch = 0.8;
-    document.body.classList.add('view3d-open');
-    // растягиваем сцену на весь экран (если браузер разрешит), иначе — на всё окно
-    if (root.requestFullscreen && !document.fullscreenElement) root.requestFullscreen().catch(() => {});
+    if (!shownOnce) {
+      shownOnce = true;
+      mode = 'overview';
+      resetOrbit();
+    }
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
@@ -682,7 +733,14 @@ export function createScene3D({
   function refresh() {
     if (!running) return;
     const oldHeight = data.viewerHeight;
+    const oldRoom = room;
     load();
+    if (oldRoom.width !== room.width || oldRoom.length !== room.length || oldRoom.height !== room.height) {
+      resetOrbit();
+      // комната стала меньше — человек остаётся внутри
+      walker.x = Math.min(Math.max(walker.x, PLAYER_R), room.width - PLAYER_R);
+      walker.z = Math.min(Math.max(walker.z, PLAYER_R), room.length - PLAYER_R);
+    }
     if (data.viewerHeight !== oldHeight && mode === 'walk') {
       // взгляд на ту же точку, что и при входе, но с новой высоты глаз
       walker.pitch = gazePitch(walker.eye, walker.gazeDist ?? 300);
@@ -693,19 +751,18 @@ export function createScene3D({
     updateUi();
   }
 
-  function close() {
+  // Скрыть 3D: останавливаем отрисовку и отпускаем мышь
+  function hide() {
     if (!running) return;
     running = false;
     keys.clear();
     if (locked()) document.exitPointerLock();
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    if (document.fullscreenElement === root) document.exitFullscreen().catch(() => {});
+    root.classList.remove('fs-fallback');
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('keyup', onKeyUp);
     window.removeEventListener('blur', onBlur);
-    root.hidden = true;
-    document.body.classList.remove('view3d-open');
-    onClose?.();
   }
 
-  return { open, close, refresh, isOpen: () => running, refreshTexts: updateUi };
+  return { show, hide, refresh, isOpen: () => running, refreshTexts: updateUi };
 }
