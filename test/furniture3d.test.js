@@ -28,7 +28,7 @@ function assertInside(item) {
 
 test('3D-модели каталога лежат строго в габаритах предмета (оба поворота)', () => {
   for (const c of catalog) {
-    for (const rot of [0, 90]) {
+    for (const rot of [0, 90, 180, 270]) {
       assertInside({ id: 1, catalogId: c.id, w: c.w, l: c.l, h: c.h, x: 37, y: 52, rot });
     }
   }
@@ -36,7 +36,7 @@ test('3D-модели каталога лежат строго в габарит
 
 test('3D-модели не вылезают из габарита и при крошечных размерах', () => {
   for (const c of catalog) {
-    for (const rot of [0, 90]) {
+    for (const rot of [0, 90, 180, 270]) {
       const boxes = furnitureBoxes({ id: 1, catalogId: c.id, w: 3, l: 2, h: 1, x: 0, y: 0, rot });
       const r = rectOf({ w: 3, l: 2, x: 0, y: 0, rot });
       for (const b of boxes) {
@@ -61,4 +61,27 @@ test('стены комнаты стоят снаружи пола комнат�
   assert.equal(rb.walls.top[0].z1, 0);
   assert.equal(rb.walls.bottom[0].z0, 350);
   assert.equal(rb.ceiling[0].y0, 270);
+});
+
+test('лицевая сторона в 3D смотрит туда же, куда метка на плане', () => {
+  // спинка дивана (v = 0) — самая высокая деталь у задней стороны
+  const sofa = (rot) => ({ id: 1, catalogId: 'sofa', w: 200, l: 90, h: 85, x: 100, y: 100, rot });
+  const back = (rot) => furnitureBoxes(sofa(rot)).find((b) => b.y1 === 85 && b.x1 - b.x0 > 0 && (b.x1 - b.x0 >= 100 || b.z1 - b.z0 >= 100));
+  // 0°: перед вниз плана (+Z) → спинка у z = 100
+  assert.equal(back(0).z0, 100);
+  // 90°: перед влево (−X) → спинка справа, у x = 100 + 90
+  assert.equal(back(90).x1, 190);
+  // 180°: перед вверх (−Z) → спинка снизу, у z = 100 + 90
+  assert.equal(back(180).z1, 190);
+  // 270°: перед вправо (+X) → спинка слева, у x = 100
+  assert.equal(back(270).x0, 100);
+});
+
+test('выбранный предмет подсвечивается, ошибка важнее выбора', () => {
+  const item = { id: 1, catalogId: 'unknown', w: 50, l: 40, h: 30, x: 0, y: 0, rot: 0 };
+  const [plain] = furnitureBoxes(item);
+  const [sel] = furnitureBoxes(item, { selected: true });
+  const [both] = furnitureBoxes(item, { selected: true, bad: true });
+  assert.ok(sel.color[2] > plain.color[2]);
+  assert.deepEqual(both.color, furnitureBoxes(item, { bad: true })[0].color);
 });

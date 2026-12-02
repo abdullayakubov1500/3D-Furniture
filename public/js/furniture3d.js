@@ -151,9 +151,21 @@ const MODELS = {
   shelf,
 };
 
-// Коробки предмета в мировых координатах.
-// Поворот 90°: локальная ось v (длина) идёт вдоль X, ось u (ширина) — вдоль Z.
-export function furnitureBoxes(item, { bad = false } = {}) {
+// Коробки предмета в мировых координатах. Поворот по часовой стрелке на плане:
+// лицевая сторона (v = l) при 0° смотрит в +Z, 90° — в −X, 180° — в −Z, 270° — в +X.
+function place(item, b) {
+  const { x, y, w, l } = item;
+  switch (item.rot) {
+    case 90: return { x0: x + (l - b.v1), x1: x + (l - b.v0), z0: y + b.u0, z1: y + b.u1 };
+    case 180: return { x0: x + (w - b.u1), x1: x + (w - b.u0), z0: y + (l - b.v1), z1: y + (l - b.v0) };
+    case 270: return { x0: x + b.v0, x1: x + b.v1, z0: y + (w - b.u1), z1: y + (w - b.u0) };
+    default: return { x0: x + b.u0, x1: x + b.u1, z0: y + b.v0, z1: y + b.v1 };
+  }
+}
+
+const SELECT = [0.25, 0.55, 0.95];
+
+export function furnitureBoxes(item, { bad = false, selected = false } = {}) {
   const local = [];
   const { w, l, h } = item;
   const add = makeBuilder(local, w, l, h);
@@ -162,20 +174,10 @@ export function furnitureBoxes(item, { bad = false } = {}) {
   else add(0, 0, 0, w, h, l, C.wood);
 
   return local.map((b) => {
-    let x0; let x1; let z0; let z1;
-    if (item.rot === 90) {
-      x0 = item.x + (l - b.v1);
-      x1 = item.x + (l - b.v0);
-      z0 = item.y + b.u0;
-      z1 = item.y + b.u1;
-    } else {
-      x0 = item.x + b.u0;
-      x1 = item.x + b.u1;
-      z0 = item.y + b.v0;
-      z1 = item.y + b.v1;
-    }
-    const color = bad ? b.color.map((c, i) => c * 0.35 + C.red[i] * 0.65) : b.color;
-    return { x0, y0: b.y0, z0, x1, y1: b.y1, z1, color };
+    let color = b.color;
+    if (bad) color = color.map((c, i) => c * 0.35 + C.red[i] * 0.65);
+    else if (selected) color = color.map((c, i) => c * 0.7 + SELECT[i] * 0.3);
+    return { ...place(item, b), y0: b.y0, y1: b.y1, color };
   });
 }
 

@@ -94,6 +94,7 @@ export function createPlanner(canvas, hooks) {
       ctx.strokeStyle = bad ? '#c62828' : sel ? '#1d4f86' : '#2f6db3';
       ctx.lineWidth = sel ? 3 : 1.5;
       ctx.strokeRect(x, y, w, l);
+      drawFront(it.rot, x, y, w, l, bad ? '#c62828' : '#1d4f86');
 
       // Подпись, если хватает места
       ctx.save();
@@ -115,6 +116,17 @@ export function createPlanner(canvas, hooks) {
       }
       ctx.restore();
     }
+  }
+
+  // Лицевая сторона предмета — толстая полоса вдоль края (0° — низ, 90° — слева, 180° — верх, 270° — справа)
+  function drawFront(rot, x, y, w, l, color) {
+    const t = Math.max(2, Math.min(5, Math.min(w, l) * 0.12));
+    const inset = Math.min(w, l) * 0.12;
+    ctx.fillStyle = color;
+    if (rot === 90) ctx.fillRect(x + 2, y + inset, t, l - 2 * inset);
+    else if (rot === 180) ctx.fillRect(x + inset, y + 2, w - 2 * inset, t);
+    else if (rot === 270) ctx.fillRect(x + w - 2 - t, y + inset, t, l - 2 * inset);
+    else ctx.fillRect(x + inset, y + l - 2 - t, w - 2 * inset, t);
   }
 
   function line(x1, y1, x2, y2) {

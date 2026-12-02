@@ -1,9 +1,14 @@
 // Чистая геометрия плана (без DOM). Все величины — целые сантиметры.
 // Комната: { width, length, height }. Ось X — ширина, ось Y — длина.
-// Предмет: { id, w, l, h, x, y, rot }, x/y — левый верхний угол, rot — 0 или 90.
+// Предмет: { id, w, l, h, x, y, rot }, x/y — левый верхний угол,
+// rot — 0, 90, 180 или 270 (по часовой стрелке на плане). При rot = 0 лицевая
+// сторона смотрит вниз плана (+Y), при 90 — влево, 180 — вверх, 270 — вправо.
+
+export const isSideways = (rot) => rot % 180 === 90;
+export const nextRot = (rot) => ((rot || 0) + 90) % 360;
 
 export function footprint(item) {
-  return item.rot === 90 ? { w: item.l, l: item.w } : { w: item.w, l: item.l };
+  return isSideways(item.rot) ? { w: item.l, l: item.w } : { w: item.w, l: item.l };
 }
 
 export function rectOf(item) {
@@ -46,14 +51,27 @@ function uniqueSorted(values) {
   return [...new Set(values)].sort((a, b) => a - b);
 }
 
-// Поворот на 90° вокруг центра, с привязкой к 1 см.
-export function rotated(item) {
+// Поворот на 90° по часовой стрелке вокруг центра, с привязкой к 1 см.
+// Если room задана, предмет у стены прижимается обратно внутрь комнаты
+// (диван в углу после поворота остаётся в углу, а не вылезает за стену).
+export function rotated(item, room) {
   const f = footprint(item);
   const cx = item.x + f.w / 2;
   const cy = item.y + f.l / 2;
-  const rot = item.rot === 90 ? 0 : 90;
+  const rot = nextRot(item.rot);
   const nf = footprint({ ...item, rot });
-  return { ...item, rot, x: Math.round(cx - nf.w / 2), y: Math.round(cy - nf.l / 2) };
+  let x = Math.round(cx - nf.w / 2);
+  let y = Math.round(cy - nf.l / 2);
+  if (room) {
+    // стоял вплотную к стене — остаётся вплотную к ней
+    if (item.x === 0) x = 0;
+    else if (item.x + f.w === room.width) x = room.width - nf.w;
+    if (item.y === 0) y = 0;
+    else if (item.y + f.l === room.length) y = room.length - nf.l;
+    if (nf.w <= room.width) x = Math.min(Math.max(x, 0), room.width - nf.w);
+    if (nf.l <= room.length) y = Math.min(Math.max(y, 0), room.length - nf.l);
+  }
+  return { ...item, rot, x, y };
 }
 
 // Ищет свободную позицию для предмета (сам предмет в препятствия не входит).
@@ -68,7 +86,7 @@ export function findPlace(item, room, items) {
   const cur = rectOf(item);
   const cx = cur.x + cur.w / 2;
   const cy = cur.y + cur.l / 2;
-  const rots = item.w === item.l ? [item.rot] : [item.rot, item.rot === 90 ? 0 : 90];
+  const rots = item.w === item.l ? [item.rot] : [item.rot, nextRot(item.rot)];
 
   for (const rot of rots) {
     const f = footprint({ ...item, rot });

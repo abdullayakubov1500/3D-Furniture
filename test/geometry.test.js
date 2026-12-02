@@ -84,3 +84,25 @@ test('rotated поворачивает вокруг центра', () => {
   const r = rotated(item('a', 200, 100, 50, 50));
   assert.deepEqual({ x: r.x, y: r.y, rot: r.rot }, { x: 100, y: 0, rot: 90 });
 });
+
+test('поворот идёт по кругу 0 → 90 → 180 → 270 → 0', () => {
+  let it = item('a', 200, 100, 100, 100);
+  const rots = [];
+  for (let i = 0; i < 4; i++) {
+    it = rotated(it);
+    rots.push(it.rot);
+  }
+  assert.deepEqual(rots, [90, 180, 270, 0]);
+  assert.deepEqual({ x: it.x, y: it.y }, { x: 100, y: 100 });
+  assert.deepEqual(footprint(item('b', 200, 90, 0, 0, 270)), { w: 90, l: 200 });
+  assert.deepEqual(footprint(item('b', 200, 90, 0, 0, 180)), { w: 200, l: 90 });
+});
+
+test('поворот у стены прижимает предмет обратно в комнату', () => {
+  const sofa = item('s', 200, 90, 0, 0);
+  const r = rotated(sofa, room);
+  assert.deepEqual({ x: r.x, y: r.y, rot: r.rot }, { x: 0, y: 0, rot: 90 });
+  assert.deepEqual(checkItem(r, room, [r]), []);
+  const corner = rotated(item('s', 200, 90, 100, 210), room); // правый нижний угол
+  assert.deepEqual({ x: corner.x, y: corner.y }, { x: 210, y: 100 });
+});

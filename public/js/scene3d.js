@@ -113,8 +113,43 @@ const PLAYER_R = 25;      // радиус «человека», см
 const WALK_SPEED = 140;   // см/с
 const RUN_SPEED = 320;
 const MOUSE_SENS = 0.0025;
+const WALK_FOV = (70 * Math.PI) / 180;
+const ORBIT_FOV = (50 * Math.PI) / 180;
 
-export function createScene3D({ root, canvas, prompt, help, crosshair, buttons, t, onClose }) {
+// Уровень глаз по росту: глаза примерно на 6–7 % ниже макушки.
+export function eyeLevel(height, roomHeight) {
+  return Math.max(20, Math.min(Math.round(height * 0.935), roomHeight - 8));
+}
+
+// Начальный наклон взгляда: смотрим на точку на высоте ~90 см (уровень стола)
+// у дальней стены. Чем выше человек и ближе стена, тем сильнее взгляд вниз.
+export function gazePitch(eye, distance) {
+  return Math.max(-0.45, Math.min(0, -Math.atan2(eye - 90, Math.max(distance, 50))));
+}
+
+// Пересечение луча с коробкой (метод плит). Возвращает расстояние или null.
+function rayBox(o, d, b) {
+  let tmin = 0;
+  let tmax = Infinity;
+  for (const [oi, di, lo, hi] of [[o[0], d[0], b.x0, b.x1], [o[1], d[1], b.y0, b.y1], [o[2], d[2], b.z0, b.z1]]) {
+    if (Math.abs(di) < 1e-9) {
+      if (oi < lo || oi > hi) return null;
+    } else {
+      let t1 = (lo - oi) / di;
+      let t2 = (hi - oi) / di;
+      if (t1 > t2) [t1, t2] = [t2, t1];
+      tmin = Math.max(tmin, t1);
+      tmax = Math.min(tmax, t2);
+      if (tmin > tmax) return null;
+    }
+  }
+  return tmin;
+}
+
+export function createScene3D({
+  root, canvas, prompt, help, crosshair, buttons, heightInput, t,
+  getData, onSelect, onRotate, onClose, notify,
+}) {
   const gl = canvas.getContext('webgl', { antialias: true });
   if (!gl) return null;
 
@@ -132,31 +167,42 @@ export function createScene3D({ root, canvas, prompt, help, crosshair, buttons, 
   };
   const buffer = gl.createBuffer();
 
+  let data = null;      // { room, items, badIds, selectedId, viewerHeight }
   let room = null;
   let obstacles = [];   // прямоугольники мебели на полу (для столкновений)
   let ranges = {};      // name → { first, count }
   let mode = 'overview';
   let running = false;
   let lastTime = 0;
+  let cam = null;       // базис камеры последнего кадра — для выбора предмета лучом
   const keys = new Set();
   const orbit = { yaw: 0.65, pitch: 0.8, dist: 800 };
   const walker = { x: 0, z: 0, eye: 160, yaw: 0, pitch: 0, ghost: false };
   let dragLook = null;  // перетаскивание мышью (обзор или запасной вариант без захвата курсора)
 
-  function buildMesh(items, badIds) {
-    const data = [];
+  function load() {
+    data = getData();
+    room = { ...data.room };
+    obstacles = data.items.map(rectOf);
+    const out = [];
     const add = (name, boxes) => {
-      const first = data.length / 9;
-      boxes.forEach((b) => pushBox(data, b));
-      ranges[name] = { first, count: data.length / 9 - first };
+      const first = out.length / 9;
+      boxes.forEach((b) => pushBox(out, b));
+      ranges[name] = { first, count: out.length / 9 - first };
     };
     ranges = {};
     const rb = roomBoxes(room);
-    add('static', [...rb.floor, ...items.flatMap((it) => furnitureBoxes(it, { bad: badIds.has(it.id) }))]);
+    const furniture = data.items.flatMap((it) => furnitureBoxes(it, {
+      bad: data.badIds.has(it.id),
+      selected: it.id === data.selectedId,
+    }));
+    add('static', [...rb.floor, ...furniture]);
     for (const side of Object.keys(rb.walls)) add(`wall-${side}`, rb.walls[side]);
     add('ceiling', rb.ceiling);
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), gl.STATIC_DRAW);
+    walker.eye = eyeLevel(data.viewerHeight, room.height);
+    buttons.rotate.disabled = data.selectedId === null || data.selectedId === undefined;
   }
 
   // ---------- столкновения при ходьбе ----------
@@ -215,25 +261,28 @@ export function createScene3D({ root, canvas, prompt, help, crosshair, buttons, 
     const L = room.length;
     const H = room.height;
     let eye;
-    let view;
-    let proj;
+    let target;
+    let fov;
     if (mode === 'walk') {
       eye = [walker.x, walker.eye, walker.z];
       const cp = Math.cos(walker.pitch);
-      const dir = [cp * Math.sin(walker.yaw), Math.sin(walker.pitch), cp * Math.cos(walker.yaw)];
-      view = lookAt(eye, [eye[0] + dir[0], eye[1] + dir[1], eye[2] + dir[2]], [0, 1, 0]);
-      proj = perspective((70 * Math.PI) / 180, aspect, 5, 20000);
+      target = [eye[0] + cp * Math.sin(walker.yaw), eye[1] + Math.sin(walker.pitch), eye[2] + cp * Math.cos(walker.yaw)];
+      fov = WALK_FOV;
     } else {
-      const target = [W / 2, H * 0.25, L / 2];
+      target = [W / 2, H * 0.25, L / 2];
       const cp = Math.cos(orbit.pitch);
       eye = [
         target[0] + orbit.dist * cp * Math.sin(orbit.yaw),
         target[1] + orbit.dist * Math.sin(orbit.pitch),
         target[2] + orbit.dist * cp * Math.cos(orbit.yaw),
       ];
-      view = lookAt(eye, target, [0, 1, 0]);
-      proj = perspective((50 * Math.PI) / 180, aspect, 10, orbit.dist * 4 + 20000);
+      fov = ORBIT_FOV;
     }
+    const view = lookAt(eye, target, [0, 1, 0]);
+    const proj = perspective(fov, aspect, mode === 'walk' ? 5 : 10, mode === 'walk' ? 20000 : orbit.dist * 4 + 20000);
+    const f = norm(sub(target, eye));
+    const r = norm(cross(f, [0, 1, 0]));
+    cam = { eye, f, r, u: cross(r, f), tan: Math.tan(fov / 2), aspect };
 
     gl.clearColor(0.87, 0.9, 0.94, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -251,8 +300,8 @@ export function createScene3D({ root, canvas, prompt, help, crosshair, buttons, 
     gl.vertexAttribPointer(loc.color, 3, gl.FLOAT, false, stride, 24);
 
     const drawRange = (name) => {
-      const r = ranges[name];
-      if (r && r.count) gl.drawArrays(gl.TRIANGLES, r.first, r.count);
+      const rg = ranges[name];
+      if (rg && rg.count) gl.drawArrays(gl.TRIANGLES, rg.first, rg.count);
     };
     drawRange('static');
     // в обзоре прячем стены, которые стоят между камерой и комнатой, и потолок
@@ -272,6 +321,44 @@ export function createScene3D({ root, canvas, prompt, help, crosshair, buttons, 
     if (mode === 'walk') step(dt);
     draw();
     requestAnimationFrame(frame);
+  }
+
+  // ---------- выбор предмета лучом ----------
+
+  // ndcX, ndcY — координаты на экране от −1 до 1 (0, 0 — центр, прицел)
+  function pick(ndcX, ndcY) {
+    if (!cam) return null;
+    const { eye, f, r, u } = cam;
+    const sx = ndcX * cam.tan * cam.aspect;
+    const sy = ndcY * cam.tan;
+    const d = norm([f[0] + r[0] * sx + u[0] * sy, f[1] + r[1] * sx + u[1] * sy, f[2] + r[2] * sx + u[2] * sy]);
+    let best = null;
+    let bestT = Infinity;
+    for (const it of data.items) {
+      const rc = rectOf(it);
+      const hit = rayBox(eye, d, { x0: rc.x, x1: rc.x + rc.w, y0: 0, y1: it.h, z0: rc.y, z1: rc.y + rc.l });
+      if (hit !== null && hit < bestT) {
+        bestT = hit;
+        best = it.id;
+      }
+    }
+    return best;
+  }
+
+  function pickAtPointer(evt) {
+    const b = canvas.getBoundingClientRect();
+    return pick(((evt.clientX - b.left) / b.width) * 2 - 1, 1 - ((evt.clientY - b.top) / b.height) * 2);
+  }
+
+  function rotateTarget() {
+    // в прогулке с захваченной мышью крутим то, на что смотрит прицел
+    const aimed = mode === 'walk' && (locked() || lockFailed) ? pick(0, 0) : null;
+    const id = aimed ?? data.selectedId;
+    if (id === null || id === undefined) {
+      notify('info', t('pickFirst'));
+      return;
+    }
+    onRotate(id);
   }
 
   // ---------- режимы и интерфейс ----------
@@ -301,21 +388,30 @@ export function createScene3D({ root, canvas, prompt, help, crosshair, buttons, 
     crosshair.hidden = mode !== 'walk';
   }
 
+  function tallWarning() {
+    if (data.viewerHeight > room.height) {
+      notify('error', t('tooTall', { h: data.viewerHeight, room: room.height }));
+    }
+  }
+
   function setMode(next) {
     mode = next;
     if (mode === 'walk') {
       // встаём в свободное место, ближайшее к центру комнаты
       const spot = { id: '__player', w: 60, l: 60, h: 0, rot: 0, x: Math.round(room.width / 2 - 30), y: Math.round(room.length / 2 - 30) };
-      const place = findPlace(spot, room, obstacles.map((r, i) => ({ id: i, w: r.w, l: r.l, h: 0, x: r.x, y: r.y, rot: 0 })));
+      const place = findPlace(spot, room, obstacles.map((rc, i) => ({ id: i, w: rc.w, l: rc.l, h: 0, x: rc.x, y: rc.y, rot: 0 })));
       walker.x = place ? place.x + 30 : room.width / 2;
       walker.z = place ? place.y + 30 : room.length / 2;
       walker.x = Math.min(Math.max(walker.x, PLAYER_R), room.width - PLAYER_R);
       walker.z = Math.min(Math.max(walker.z, PLAYER_R), room.length - PLAYER_R);
       walker.ghost = hitsFurniture(walker.x, walker.z); // места нет — проходим сквозь мебель, пока не выйдем
-      walker.eye = Math.max(20, Math.min(160, room.height - 10));
+      walker.eye = eyeLevel(data.viewerHeight, room.height);
       // смотрим в сторону дальней от нас части комнаты
-      walker.yaw = Math.atan2(room.width / 2 - walker.x || 0.001, room.length - walker.z);
-      walker.pitch = -0.08;
+      const farZ = walker.z < room.length / 2 ? room.length : 0;
+      walker.yaw = Math.atan2(room.width / 2 - walker.x, farZ - walker.z);
+      walker.gazeDist = Math.hypot(room.width / 2 - walker.x, farZ - walker.z);
+      walker.pitch = gazePitch(walker.eye, walker.gazeDist);
+      tallWarning();
       lockPointer();
     } else if (locked()) {
       document.exitPointerLock();
@@ -325,11 +421,15 @@ export function createScene3D({ root, canvas, prompt, help, crosshair, buttons, 
   }
 
   canvas.addEventListener('pointerdown', (evt) => {
-    if (mode === 'walk' && !lockFailed && !locked()) {
+    if (mode === 'walk' && locked()) {
+      onSelect(pick(0, 0));
+      return;
+    }
+    if (mode === 'walk' && !lockFailed) {
       lockPointer();
       return;
     }
-    dragLook = { x: evt.clientX, y: evt.clientY, id: evt.pointerId };
+    dragLook = { x: evt.clientX, y: evt.clientY, id: evt.pointerId, moved: 0 };
     try { canvas.setPointerCapture(evt.pointerId); } catch { /* перетаскивание работает и без захвата */ }
     updateUi();
   });
@@ -345,6 +445,7 @@ export function createScene3D({ root, canvas, prompt, help, crosshair, buttons, 
     const dy = evt.clientY - dragLook.y;
     dragLook.x = evt.clientX;
     dragLook.y = evt.clientY;
+    dragLook.moved += Math.abs(dx) + Math.abs(dy);
     if (mode === 'walk') {
       walker.yaw -= dx * MOUSE_SENS * 1.5;
       walker.pitch = Math.max(-1.4, Math.min(1.4, walker.pitch - dy * MOUSE_SENS * 1.5));
@@ -354,7 +455,9 @@ export function createScene3D({ root, canvas, prompt, help, crosshair, buttons, 
     }
   });
 
-  const endDrag = () => {
+  const endDrag = (evt) => {
+    // короткий клик без перетаскивания — выбор предмета
+    if (dragLook && evt.type === 'pointerup' && dragLook.moved < 5) onSelect(pickAtPointer(evt));
     dragLook = null;
     updateUi();
   };
@@ -372,8 +475,16 @@ export function createScene3D({ root, canvas, prompt, help, crosshair, buttons, 
 
   function onKeyDown(evt) {
     if (!running) return;
+    if (evt.target === heightInput) {
+      if (evt.code === 'Escape' || evt.code === 'Enter') heightInput.blur();
+      return;
+    }
     if (evt.code === 'Escape') {
       if (!locked()) close();
+      return;
+    }
+    if (evt.code === 'KeyR' && !evt.repeat) {
+      rotateTarget();
       return;
     }
     if (mode === 'walk' && /^(Key[WASD]|Arrow|Shift)/.test(evt.code)) {
@@ -386,12 +497,11 @@ export function createScene3D({ root, canvas, prompt, help, crosshair, buttons, 
 
   buttons.overview.addEventListener('click', () => setMode('overview'));
   buttons.walk.addEventListener('click', () => setMode('walk'));
+  buttons.rotate.addEventListener('click', () => rotateTarget());
   buttons.close.addEventListener('click', () => close());
 
-  function open(roomData, items, badIds) {
-    room = { ...roomData };
-    obstacles = items.map(rectOf);
-    buildMesh(items, badIds);
+  function open() {
+    load();
     mode = 'overview';
     root.hidden = false;
     // на узком экране отходим дальше, чтобы комната поместилась по ширине
@@ -412,6 +522,20 @@ export function createScene3D({ root, canvas, prompt, help, crosshair, buttons, 
     requestAnimationFrame(frame);
   }
 
+  // Данные изменились (поворот, выбор, рост) — пересобираем сцену.
+  function refresh() {
+    if (!running) return;
+    const oldHeight = data.viewerHeight;
+    load();
+    if (data.viewerHeight !== oldHeight && mode === 'walk') {
+      // взгляд на ту же точку, что и при входе, но с новой высоты глаз
+      walker.pitch = gazePitch(walker.eye, walker.gazeDist ?? 300);
+      tallWarning();
+    }
+    // если после поворота мебель оказалась на месте человека — даём выйти
+    if (mode === 'walk' && hitsFurniture(walker.x, walker.z)) walker.ghost = true;
+  }
+
   function close() {
     if (!running) return;
     running = false;
@@ -426,5 +550,5 @@ export function createScene3D({ root, canvas, prompt, help, crosshair, buttons, 
     onClose?.();
   }
 
-  return { open, close, isOpen: () => running, refreshTexts: updateUi };
+  return { open, close, refresh, isOpen: () => running, refreshTexts: updateUi };
 }

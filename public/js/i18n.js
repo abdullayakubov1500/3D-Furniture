@@ -53,6 +53,12 @@ const dict = {
     help3dOverview: 'Мышь — вращать комнату, колесо — приблизить/отдалить. «Войти в комнату» — прогулка внутри.',
     help3dWalk: 'W A S D или стрелки — идти, мышь — смотреть, Shift — быстрее, Esc — отпустить мышь.',
     noWebgl: 'Браузер не поддерживает WebGL — 3D вид недоступен.',
+    rotate3d: 'Повернуть 90° (R)',
+    rotatedTo: 'поворот {rot}°',
+    rotated180: 'На 90° «{name}» не повернуть ({reasons}), поэтому развёрнут на 180° на том же месте — теперь поворот {rot}°.',
+    pickFirst: 'Сначала выберите предмет: нажмите на него (в прогулке — наведите прицел).',
+    viewerHeight: 'Ваш рост, см',
+    tooTall: 'Ваш рост {h} см выше потолка ({room} см) — камера опущена под потолок, придётся пригнуться.',
   },
   uz: {
     title: 'Buyurtma mebel: xona rejalashtiruvchisi',
@@ -106,6 +112,12 @@ const dict = {
     help3dOverview: 'Sichqoncha — xonani aylantirish, g\'ildirak — yaqinlashtirish/uzoqlashtirish. «Xonaga kirish» — ichkarida yurish.',
     help3dWalk: 'W A S D yoki strelkalar — yurish, sichqoncha — qarash, Shift — tezroq, Esc — sichqonchani bo\'shatish.',
     noWebgl: 'Brauzer WebGL ni qo\'llab-quvvatlamaydi — 3D ko\'rinish mavjud emas.',
+    rotate3d: '90° burish (R)',
+    rotatedTo: '{rot}° ga burilgan',
+    rotated180: "«{name}» ni 90° ga burib bo'lmaydi ({reasons}), shuning uchun o'sha joyda 180° ga aylantirildi — endi {rot}°.",
+    pickFirst: 'Avval buyumni tanlang: ustiga bosing (yurishda — nishonni qarating).',
+    viewerHeight: "Bo'yingiz, sm",
+    tooTall: "Bo'yingiz {h} sm shiftdan ({room} sm) baland — kamera shift ostiga tushirildi, egilishga to'g'ri keladi.",
   },
 };
 

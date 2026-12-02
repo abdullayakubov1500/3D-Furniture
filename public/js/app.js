@@ -13,7 +13,21 @@ const state = {
   flashId: null,     // предмет, который кратко подсвечивается красным
   lastValid: null,   // последняя допустимая позиция при перетаскивании
   message: null,     // { type, render() } — пересобирается при смене языка
+  viewerHeight: loadViewerHeight(), // рост посетителя для 3D-прогулки, см
 };
+
+let scene3d; // 3D-вид создаётся при первом открытии (null — WebGL недоступен)
+
+const HEIGHT_MIN = 100;
+const HEIGHT_MAX = 230;
+
+function loadViewerHeight() {
+  try {
+    const v = Number(localStorage.getItem('planner-viewer-height'));
+    if (Number.isInteger(v) && v >= 100 && v <= 230) return v;
+  } catch { /* хранилище недоступно */ }
+  return 170;
+}
 
 const $ = (sel) => document.querySelector(sel);
 const roomForm = $('#room-form');
@@ -49,6 +63,37 @@ function say(type, render) {
   state.message = { type, render };
   messageEl.className = `message ${type}`;
   messageEl.textContent = render();
+  if (scene3d?.isOpen()) toast(type, messageEl.textContent);
+}
+
+// Всплывающее сообщение поверх 3D-вида
+let toastTimer;
+function toast(type, text) {
+  const el = $('#v3-toast');
+  el.className = `v3-toast ${type}`;
+  el.textContent = text;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, type === 'error' ? 6000 : 3500);
+}
+
+// Рост посетителя: два поля (в панели и в 3D) показывают одно значение
+function setViewerHeight(input) {
+  const raw = input.value.trim();
+  const v = Number(raw);
+  if (raw === '' || !Number.isInteger(v) || v < HEIGHT_MIN || v > HEIGHT_MAX) {
+    input.classList.add('invalid');
+    return;
+  }
+  input.classList.remove('invalid');
+  if (v === state.viewerHeight) return;
+  state.viewerHeight = v;
+  for (const el of [$('#viewer-height'), $('#v3-height')]) {
+    if (el !== input) el.value = v;
+    el.classList.remove('invalid');
+  }
+  try { localStorage.setItem('planner-viewer-height', String(v)); } catch { /* не критично */ }
+  scene3d?.refresh();
 }
 
 function flash(id) {
@@ -146,7 +191,7 @@ function renderSelected() {
     info.textContent = t('noSelection');
     return;
   }
-  const rot = it.rot === 90 ? ', 90°' : '';
+  const rot = it.rot ? `, ${t('rotatedTo', { rot: it.rot })}` : '';
   info.textContent = `${nameOf(it)} — ${t('dims', { w: it.w, l: it.l, h: it.h })}${rot}. ${t('position', { x: it.x, y: it.y })}`;
 }
 
@@ -192,6 +237,7 @@ function render() {
   planner.draw();
   renderSelected();
   renderList();
+  if (scene3d?.isOpen()) scene3d.refresh();
 }
 
 function renderLang() {
@@ -262,21 +308,35 @@ function addItem(evt) {
   render();
 }
 
-function rotateSelected() {
-  const it = selected();
-  if (!it) return;
-  const next = rotated(it);
+// Поворот на 90° по часовой стрелке; общий для плана и 3D-вида. Возвращает true при успехе.
+function rotateItem(it) {
+  const next = rotated(it, state.room);
   const problems = onFloor(checkItem(next, state.room, state.items));
   if (problems.length) {
+    // на 90° не помещается — разворачиваем на 180° на том же месте (габарит тот же)
+    const flipped = { ...it, rot: (it.rot + 180) % 360 };
+    if (!onFloor(checkItem(it, state.room, state.items)).length && it.w !== it.l) {
+      it.rot = flipped.rot;
+      const reasons = describe(problems);
+      say('info', () => t('rotated180', { name: nameOf(it), reasons, rot: it.rot }));
+      render();
+      return true;
+    }
     say('error', () => t('rotateBlocked', { name: nameOf(it), reasons: describe(problems) }));
     flash(it.id);
-    return;
+    return false;
   }
   Object.assign(it, { x: next.x, y: next.y, rot: next.rot });
   const all = checkItem(it, state.room, state.items);
   if (all.length) say('error', () => t('problems', { name: nameOf(it), reasons: describe(all) }));
-  else say('info', () => `${nameOf(it)}. ${t('position', { x: it.x, y: it.y })}`);
+  else say('info', () => `${nameOf(it)}: ${t('rotatedTo', { rot: it.rot })}. ${t('position', { x: it.x, y: it.y })}`);
   render();
+  return true;
+}
+
+function rotateSelected() {
+  const it = selected();
+  if (it) rotateItem(it);
 }
 
 function findForSelected() {
@@ -329,8 +389,6 @@ function moveSelected(dx, dy) {
   render();
 }
 
-// 3D-вид создаётся при первом открытии
-let scene3d;
 function open3d() {
   if (scene3d === undefined) {
     try {
@@ -340,9 +398,33 @@ function open3d() {
         prompt: $('#v3-prompt'),
         help: $('#v3-help'),
         crosshair: $('#v3-cross'),
-        buttons: { overview: $('#v3-overview'), walk: $('#v3-walk'), close: $('#v3-close') },
+        heightInput: $('#v3-height'),
+        buttons: {
+          overview: $('#v3-overview'), walk: $('#v3-walk'), rotate: $('#v3-rotate'), close: $('#v3-close'),
+        },
         t,
-        onClose: () => render(),
+        getData: () => ({
+          room: state.room,
+          items: state.items,
+          badIds: badIds(),
+          selectedId: state.selectedId,
+          viewerHeight: state.viewerHeight,
+        }),
+        onSelect: (id) => {
+          state.selectedId = id;
+          render();
+        },
+        onRotate: (id) => {
+          const it = byId(id);
+          if (!it) return;
+          state.selectedId = id;
+          rotateItem(it);
+        },
+        notify: toast,
+        onClose: () => {
+          $('#v3-toast').hidden = true;
+          render();
+        },
       });
     } catch (err) {
       console.error(err);
@@ -353,7 +435,8 @@ function open3d() {
     say('error', () => t('noWebgl'));
     return;
   }
-  scene3d.open(state.room, state.items, badIds());
+  $('#v3-height').value = state.viewerHeight;
+  scene3d.open();
 }
 
 function onKey(evt) {
@@ -381,6 +464,10 @@ async function init() {
   $('#btn-find').addEventListener('click', findForSelected);
   $('#btn-delete').addEventListener('click', deleteSelected);
   $('#btn-3d').addEventListener('click', open3d);
+  $('#viewer-height').value = state.viewerHeight;
+  for (const el of [$('#viewer-height'), $('#v3-height')]) {
+    el.addEventListener('input', () => setViewerHeight(el));
+  }
   document.addEventListener('keydown', onKey);
   document.querySelectorAll('[data-lang]').forEach((b) => b.addEventListener('click', () => {
     setLang(b.dataset.lang);

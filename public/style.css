@@ -160,6 +160,40 @@ body.view3d-open { overflow: hidden; }
 .v3-bar button:hover:not(:disabled) { background: #fff; }
 .v3-bar button.active { background: var(--accent); color: #fff; }
 .v3-bar .v3-close { margin-left: auto; }
+.v3-height {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0 4px 0 10px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, .9);
+  color: var(--accent-dark);
+  font-size: 14px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .15);
+}
+.v3-height span { margin: 0; white-space: nowrap; }
+.v3-height input { width: 70px; padding: 4px 6px; }
+.viewer-height { max-width: calc((100% - 16px) / 3); }
+/* сообщение встаёт на место подсказки внизу, чтобы не закрывать комнату */
+.v3-toast:not([hidden]) ~ .v3-help { display: none; }
+.v3-toast {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(640px, calc(100% - 32px));
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, .95);
+  border: 1px solid var(--line);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .15);
+  text-align: center;
+  pointer-events: none;
+}
+.v3-toast.error { color: var(--error); border-color: #f3b4ae; background: rgba(253, 236, 234, .96); }
+.v3-toast.ok { color: var(--ok); }
 .v3-prompt {
   position: absolute;
   top: 50%;

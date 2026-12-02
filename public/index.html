@@ -27,6 +27,8 @@
           <label><span data-i18n="height">Высота, см</span>
             <input name="height" type="number" min="50" max="1000" step="1" value="270" required></label>
         </div>
+        <label class="viewer-height"><span data-i18n="viewerHeight">Ваш рост, см</span>
+          <input id="viewer-height" type="number" min="100" max="230" step="1"></label>
         <button type="submit" data-i18n="apply">Применить</button>
       </form>
 
@@ -76,8 +78,12 @@
     <div class="v3-bar">
       <button type="button" id="v3-overview" data-i18n="overview">Обзор</button>
       <button type="button" id="v3-walk" data-i18n="enterRoom">Войти в комнату</button>
+      <button type="button" id="v3-rotate" data-i18n="rotate3d">Повернуть 90° (R)</button>
+      <label class="v3-height"><span data-i18n="viewerHeight">Ваш рост, см</span>
+        <input id="v3-height" type="number" min="100" max="230" step="1"></label>
       <button type="button" id="v3-close" class="v3-close" data-i18n="close3d">Закрыть</button>
     </div>
+    <div id="v3-toast" class="v3-toast" hidden></div>
     <div id="v3-prompt" class="v3-prompt" data-i18n="clickToLook" hidden></div>
     <div id="v3-cross" class="v3-cross" hidden></div>
     <div id="v3-help" class="v3-help"></div>
